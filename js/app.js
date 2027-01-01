@@ -313,7 +313,12 @@
       h('button', { class: 'danger', text: 'Erase all data on this device', onclick: function () {
         if (confirm('Erase all goals, habits and history on this device? Export first if unsure.')) { St.reset(); state = St.state; applyLook(); toast('Erased'); renderTab(); } } })]));
 
-    out.push(card([h('h2', { text: 'About' }), h('p', { class: 'muted', text: 'Goal Tracker skeleton v1. Works offline. No accounts, no tracking.' })]));
+    out.push(card([h('h2', { text: 'About' }), h('p', { text: 'App version ' + (self.APP_VERSION || '?') }),
+      h('button', { class: 'small', text: 'Update now', onclick: function () {
+        toast('Checking for the newest version...');
+        var clear = window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }) : Promise.resolve();
+        var unreg = navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }) : Promise.resolve();
+        Promise.all([clear, unreg]).then(function () { location.reload(); }); } }), h('p', { class: 'muted', text: 'Works offline. No accounts, no tracking.' })]));
     return out;
   }
 
@@ -377,8 +382,20 @@
   Sync.start();
 
   if ('serviceWorker' in navigator) {
+    var hadController = !!navigator.serviceWorker.controller, reloadWanted = false;
+    // A new version took over: reload so you are on it, but never while you are typing (it would lose keystrokes).
+    function maybeReload() {
+      var ae = document.activeElement;
+      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) { reloadWanted = true; return; }
+      location.reload();
+    }
+    navigator.serviceWorker.addEventListener('controllerchange', function () { if (hadController) maybeReload(); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden && reloadWanted) location.reload();                  // safe moment: the app is in the background
+      else if (!document.hidden && navigator.serviceWorker.getRegistration) navigator.serviceWorker.getRegistration().then(function (r) { if (r) r.update(); });
+    });
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('SW registration failed', e); });
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (r) { r.update(); }).catch(function (e) { console.warn('SW registration failed', e); });
     });
   }
 })();
