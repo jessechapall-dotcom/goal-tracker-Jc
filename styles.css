@@ -184,3 +184,16 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline:3px solid
 button:active, .linkbtn:active { filter:brightness(.94); }
 /* Landscape: keep controls clear of the notch */
 @media (orientation: landscape) { main { padding-left:calc(24px + var(--sal)); padding-right:calc(24px + var(--sar)); } #tabbar { max-width:560px; } }
+
+/* "Updated" moment */
+#updated { position:fixed; inset:0; z-index:50; display:grid; place-items:center; padding:24px; background:color-mix(in srgb, var(--bg) 70%, transparent);
+  -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); animation:fadein .25s ease both; }
+#updated.out { opacity:0; transition:opacity .3s; pointer-events:none; }
+.upd-card { width:100%; max-width:340px; background:var(--card); border:1px solid var(--line); border-radius:28px; padding:28px 24px 22px; text-align:center;
+  box-shadow:0 30px 60px -20px rgba(0,0,0,.5); animation:pop .5s cubic-bezier(.3,1.5,.5,1) both; }
+.upd-card ul { text-align:left; margin:14px 0 18px; padding-left:20px; } .upd-card li { margin-bottom:6px; }
+.upd-seal { width:84px; height:84px; margin:0 auto 12px; display:grid; place-content:center; font:700 2.6rem var(--display); color:var(--accent-text); background:var(--accent);
+  border-radius:20px; animation:stamp2 .6s .2s cubic-bezier(.3,1.7,.5,1) both; }
+@keyframes fadein { from { opacity:0; } to { opacity:1; } }
+@keyframes pop { from { opacity:0; transform:translateY(24px) scale(.94); } to { opacity:1; transform:none; } }
+@keyframes stamp2 { from { opacity:0; transform:scale(2.4) rotate(-18deg); } to { opacity:1; transform:scale(1) rotate(-6deg); } }

@@ -390,6 +390,24 @@
   });
   Sync.start();
 
+  // "Updated" moment: shown once per version, so you can see the new version actually arrived.
+  (function () {
+    var KEY = 'goalTracker.seenVersion', seen = null;
+    try { seen = localStorage.getItem(KEY); } catch (e) {}
+    if (seen === self.APP_VERSION) return;
+    try { localStorage.setItem(KEY, self.APP_VERSION); } catch (e) {}
+    var ov = h('div', { id: 'updated', role: 'dialog', 'aria-label': 'App updated' }, [
+      h('div', { class: 'upd-card' }, [
+        h('div', { class: 'upd-seal', text: '\u65B0' }),
+        h('h2', { text: 'Updated' }),
+        h('p', { class: 'muted', text: 'Version ' + self.APP_VERSION }),
+        h('ul', {}, (self.APP_NOTES || []).map(function (n) { return h('li', { text: n }); })),
+        h('button', { class: 'primary block', text: 'Continue', onclick: close })])]);
+    function close() { ov.classList.add('out'); setTimeout(function () { ov.remove(); }, 300); clearTimeout(t); }
+    var t = setTimeout(close, 7000);
+    document.body.appendChild(ov);
+  })();
+
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloadWanted = false;
     // A new version took over: reload so you are on it, but never while you are typing (it would lose keystrokes).
