@@ -105,6 +105,15 @@
         if (x && x.id && !state[k].some(function (y) { return y.id === x.id; })) { state[k].push(x); sum.added++; } else sum.kept++;
       });
     });
+    // revise: [{ section, id, set:{field:new}, was:{field:old} }] changes a field only if it still holds the plan's old
+    // value, so anything you edited yourself stays as you wrote it.
+    (upd.revise || []).forEach(function (r) {
+      var item = (state[r.section] || []).filter(function (y) { return y.id === r.id; })[0];
+      if (!item) { sum.kept++; return; }
+      Object.keys(r.set || {}).forEach(function (f) {
+        if (r.was && item[f] === r.was[f]) { item[f] = r.set[f]; sum.updated++; } else sum.kept++;
+      });
+    });
     save(); return sum;
   }
   function reset() { state = S.emptyState(); save(); }
