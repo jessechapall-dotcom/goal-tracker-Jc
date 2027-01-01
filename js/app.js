@@ -46,14 +46,41 @@
   }
   function card(children, cls) { return h('div', { class: 'card ' + (cls || '') }, children); }
 
+  // ---------- look (theme + accent), stored in settings ----------
+  function applyLook() {
+    var r = document.documentElement, st = state.settings;
+    r.setAttribute('data-theme', st.theme || 'auto'); r.setAttribute('data-accent', st.accent || 'seal');
+  }
+  applyLook();
+
+  // Big date + a ring showing how far through the season you are (empty ring until season dates are set).
+  function todayHero() {
+    var now = new Date(), s = state.season, a = s.start && St.parseKey(s.start), b = s.end && St.parseKey(s.end);
+    var has = a && b && b > a, pct = has ? Math.max(0, Math.min(1, (now - a) / (b - a))) : 0, C = 2 * Math.PI * 40;
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 100 100');
+    [['track', 0], ['arc', C * (1 - pct)]].forEach(function (x) {
+      var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      c.setAttribute('class', x[0]); c.setAttribute('cx', 50); c.setAttribute('cy', 50); c.setAttribute('r', 40);
+      c.setAttribute('fill', 'none'); c.setAttribute('stroke-width', 9); c.setAttribute('stroke-linecap', 'round');
+      c.setAttribute('stroke-dasharray', C); c.setAttribute('stroke-dashoffset', x[1]); svg.appendChild(c);
+    });
+    var mid = has ? [h('b', { text: Math.max(1, Math.ceil((now - a) / 86400000) + 1) + '' }), h('span', { text: 'of ' + Math.round((b - a) / 86400000) })]
+                  : [h('b', { text: '-' }), h('span', { text: 'season' })];
+    return h('div', { class: 'hero' }, [
+      h('div', {}, [h('p', { class: 'eyebrow', text: now.toLocaleDateString(undefined, { weekday: 'long' }) }),
+        h('div', { class: 'date-num', text: now.getDate() + '' }),
+        h('div', { class: 'date-sub', text: now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) })]),
+      h('div', { class: 'ring', title: 'Season progress' }, [svg, h('div', { class: 'mid' }, mid)])
+    ]);
+  }
+
   // ---------- TODAY ----------
   function renderToday() {
     var today = St.dateKey(), d = St.day(today), out = [];
-    out.push(h('h1', { text: 'Today' }));
-    out.push(h('p', { class: 'muted', text: new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) }));
-
+    out.push(todayHero());
     // Main goal reminder
-    if (state.goal.title) out.push(card([h('p', { class: 'muted', text: 'Main goal' }), h('h2', { text: state.goal.title })]));
+    if (state.goal.title) out.push(card([h('p', { class: 'eyebrow', text: 'Main goal' }), h('h2', { text: state.goal.title })], 'goal-banner'));
 
     // Gentle nudge for habits missed yesterday (no streak counters anywhere)
     var missed = state.habits.filter(St.habitMissedYesterday);
@@ -94,7 +121,7 @@
     state.habits.forEach(function (hb) {
       var cur = d.habits[hb.id];
       function mark(v) { if (d.habits[hb.id] === v) delete d.habits[hb.id]; else d.habits[hb.id] = v; persist(); renderTab(); }
-      hc.appendChild(h('div', { style: 'margin-bottom:12px' }, [
+      hc.appendChild(h('div', { class: 'habit' }, [
         h('strong', { text: hb.name || '(unnamed habit)' }),
         h('div', { class: 'habit-btns' }, [
           h('button', { class: cur === 'normal' ? 'on' : '', text: 'Normal: ' + (hb.normal || '...'), onclick: function () { mark('normal'); } }),
@@ -116,7 +143,7 @@
 
   // ---------- GOALS ----------
   function renderGoals() {
-    var out = [h('h1', { text: 'Goals' })], g = state.goal, s = state.season;
+    var out = [h('p', { class: 'eyebrow', text: 'Your season' }), h('h1', { text: 'Goals' })], g = state.goal, s = state.season;
 
     // Season + 6-month progress bar
     var sc = card([h('h2', { text: 'Season' }),
@@ -238,6 +265,21 @@
   function renderSettings() {
     var out = [h('h1', { text: 'Settings' })];
 
+    // Look: theme and accent colour (changes apply instantly and are saved on this device)
+    var lc = card([h('h2', { text: 'Look' }), h('label', { text: 'Theme' })]);
+    var seg = h('div', { class: 'seg' });
+    [['auto', 'Auto'], ['paper', 'Paper'], ['ink', 'Ink']].forEach(function (t) {
+      seg.appendChild(h('button', { class: (state.settings.theme || 'auto') === t[0] ? 'on' : '', text: t[1], onclick: function () {
+        state.settings.theme = t[0]; persist(); applyLook(); renderTab(); } }));
+    });
+    lc.appendChild(seg); lc.appendChild(h('label', { text: 'Accent' }));
+    var sw = h('div', { class: 'swatches' });
+    [['seal', '#d23a25'], ['indigo', '#3b4fc4'], ['jade', '#2f8f6b'], ['gold', '#c79a2a']].forEach(function (c) {
+      sw.appendChild(h('button', { class: (state.settings.accent || 'seal') === c[0] ? 'on' : '', 'aria-label': c[0], style: 'background:' + c[1], onclick: function () {
+        state.settings.accent = c[0]; persist(); applyLook(); renderTab(); } }));
+    });
+    lc.appendChild(sw); out.push(lc);
+
     // Reminders. Be honest about limits.
     var supported = 'Notification' in window;
     var perm = supported ? Notification.permission : 'unsupported';
@@ -261,7 +303,7 @@
       r.onload = function () {
         try {
           if (!confirm('Import replaces everything currently in the app. Continue?')) return;
-          St.importJSON(r.result); state = St.state; toast('Imported'); renderTab();
+          St.importJSON(r.result); state = St.state; applyLook(); toast('Imported'); renderTab();
         } catch (e) { toast('Import failed: ' + e.message); }
       };
       r.readAsText(f); file.value = '';
@@ -272,7 +314,7 @@
 
     out.push(card([h('h2', { text: 'Erase everything' }),
       h('button', { class: 'danger', text: 'Erase all data on this device', onclick: function () {
-        if (confirm('Erase all goals, habits and history on this device? Export first if unsure.')) { St.reset(); state = St.state; toast('Erased'); renderTab(); } } })]));
+        if (confirm('Erase all goals, habits and history on this device? Export first if unsure.')) { St.reset(); state = St.state; applyLook(); toast('Erased'); renderTab(); } } })]));
 
     out.push(card([h('h2', { text: 'About' }), h('p', { class: 'muted', text: 'Goal Tracker skeleton v1. Works offline. No accounts, no tracking.' })]));
     return out;
