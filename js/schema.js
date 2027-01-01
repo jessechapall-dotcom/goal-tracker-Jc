@@ -59,6 +59,10 @@
         japanese: { hubUrl: '', lessonsDone: [], currentLesson: 1, weeklyMinutes: 0 },
         reminders: [],        // [{ id, label, time:'HH:MM', days:[1,3,5], body, priority }]
         reminderRules: { max: 3, quietAfter: '21:00', quietBefore: '08:00', silentInClass: true },
+        // adapt: season/place/weather rules. places/askPlace/rules/classDates/activities come from the plan file;
+        // towns and placeOverride are entered in the app and stay in private data.
+        adapt: { places: [], askPlace: [], rules: {}, classDates: null, activities: [],
+                 towns: { home: { name: '', lat: '', lon: '' }, school: { name: '', lat: '', lon: '' } }, placeOverride: {} },
         funThings: [],
         newThings: [],
         reviews: {},

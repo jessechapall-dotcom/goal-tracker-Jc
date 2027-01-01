@@ -30,6 +30,10 @@
     data.habits = data.habits.slice(0, S.MAX_HABITS);
     if (!Array.isArray(data.goal.targets)) data.goal.targets = [];
     if (!data.settings.startedOn) data.settings.startedOn = dateKey();
+    data.adapt = Object.assign({}, base.adapt, data.adapt || {});
+    data.adapt.towns = Object.assign({}, base.adapt.towns, data.adapt.towns || {});
+    ['places', 'askPlace', 'activities'].forEach(function (k) { if (!Array.isArray(data.adapt[k])) data.adapt[k] = []; });
+    if (!data.adapt.placeOverride) data.adapt.placeOverride = {};
     data.version = 2;
     return data;
   }
@@ -83,6 +87,26 @@
     state = normalize(parsed);
     save();
   }
+  // "Update plan": add new plan items without touching anything the user logged or edited.
+  // Reference sections (places, rules, class dates, activities) are plan-owned and are refreshed by id.
+  // Other list sections only get NEW ids; existing items (and their ticks and edits) are never changed.
+  // Never touched: days, weights, skillTests, reviews, settings, towns, place overrides.
+  function mergePlan(upd) {
+    var sum = { added: 0, updated: 0, kept: 0 }, a = state.adapt;
+    if (!upd || typeof upd !== 'object') throw new Error('Not a plan update file');
+    try { localStorage.setItem(S.STORAGE_KEY + '.backup', JSON.stringify({ at: new Date().toISOString(), data: state })); } catch (e) {}
+    ['places', 'askPlace', 'rules', 'classDates'].forEach(function (k) { if (upd[k] !== undefined) { a[k] = upd[k]; sum.updated++; } });
+    (upd.activities || []).forEach(function (x) {
+      var i = -1; a.activities.forEach(function (y, n) { if (y.id === x.id) i = n; });
+      if (i >= 0) { a.activities[i] = x; sum.updated++; } else { a.activities.push(x); sum.added++; }
+    });
+    ['schedule', 'reminders', 'tasks', 'cuts', 'checkpoints', 'courses'].forEach(function (k) {
+      (upd[k] || []).forEach(function (x) {
+        if (x && x.id && !state[k].some(function (y) { return y.id === x.id; })) { state[k].push(x); sum.added++; } else sum.kept++;
+      });
+    });
+    save(); return sum;
+  }
   function reset() { state = S.emptyState(); save(); }
 
   window.Store = {
@@ -91,6 +115,6 @@
     save: save, uid: uid, day: day,
     dateKey: dateKey, addDays: addDays, parseKey: parseKey, monthKey: monthKey, weekKey: weekKey,
     habitMissedYesterday: habitMissedYesterday,
-    exportJSON: exportJSON, importJSON: importJSON, reset: reset
+    exportJSON: exportJSON, importJSON: importJSON, mergePlan: mergePlan, reset: reset
   };
 })();

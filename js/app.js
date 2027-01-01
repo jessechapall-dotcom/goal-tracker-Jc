@@ -84,7 +84,7 @@
     });
 
     // Today's schedule (classes, study blocks, training, Japanese), with the sleep target.
-    var items = state.schedule.filter(function (s) { return +s.dow === dw; }).sort(function (a, b) { return (a.start || '') < (b.start || '') ? -1 : 1; });
+    var items = state.schedule.filter(function (s) { return +s.dow === dw && (s.type !== 'class' || Adapt.classDay(state, today)); }).sort(function (a, b) { return (a.start || '') < (b.start || '') ? -1 : 1; });
     var tgt = L.sleepTarget(state, today);
     var sc = card([h('h2', { text: 'Your day' })]);
     if (tgt) sc.appendChild(h('p', { class: 'muted', text: 'Wake ' + L.fmt(tgt.wake) + ', in bed by ' + L.fmt(tgt.bed) + '.' }));
@@ -94,6 +94,12 @@
         h('span', { class: 'when', text: L.fmt(s.start) + (s.end ? ' to ' + L.fmt(s.end) : '') }), h('span', { text: s.label })]));
     });
     out.push(sc);
+
+    // Place, weather and ideas that fit today (swaps outdoor for indoor when the weather says so)
+    var plc = Adapt.placeFor(state, today).place, beforeWx = Adapt.wxFor(state, plc);
+    out.push(Adapt.card(state, today, renderTab));
+    Adapt.loadWeather(state, plc, function (c) { if (c && currentTab === 'today' && (!beforeWx || c.at !== beforeWx.at)) renderTab(); });
+    var idea = Adapt.ideas(state, today, renderTab); if (idea) out.push(idea);
 
     // Training for today
     var ses = L.sessionFor(state, today), wdone = L.workoutDone(state, today), wk = state.training.weeklyTarget;
@@ -277,6 +283,26 @@
     bc.appendChild(h('button', { style: 'margin-bottom:8px', text: 'Import JSON', onclick: function () { file.click(); } }));
     bc.appendChild(file);
     out.push(bc);
+
+    // Update plan: add new plan items and refresh rules/activities without touching logged data
+    var uc = card([h('h2', { text: 'Update plan' }), h('p', { class: 'muted', text: 'Load a plan update file. It adds new items and refreshes suggestion rules. Everything you logged or edited is kept: days, workouts, weights, skill checks, reviews, ticked tasks and settings. A backup downloads first.' })]);
+    var ufile = h('input', { type: 'file', accept: 'application/json,.json', style: 'display:none' });
+    ufile.addEventListener('change', function () {
+      var f = ufile.files[0]; if (!f) return;
+      var r = new FileReader();
+      r.onload = function () {
+        try {
+          var upd = JSON.parse(r.result);
+          if (!confirm('Download a backup, then apply this plan update?')) return;
+          exportFile();
+          var sum = St.mergePlan(upd); state = St.state; applyLook();
+          toast('Plan updated: ' + sum.added + ' added, ' + sum.updated + ' refreshed, ' + sum.kept + ' kept as they were.'); renderTab();
+        } catch (e) { toast('Update failed: ' + e.message); }
+      };
+      r.readAsText(f); ufile.value = '';
+    });
+    uc.appendChild(h('button', { class: 'primary', text: 'Choose plan update file', onclick: function () { ufile.click(); } }));
+    uc.appendChild(ufile); out.push(uc);
 
     out.push(card([h('h2', { text: 'Erase everything' }),
       h('button', { class: 'danger', text: 'Erase all data on this device', onclick: function () {
