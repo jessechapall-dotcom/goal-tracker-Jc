@@ -293,6 +293,33 @@
     rc.appendChild(h('button', { style: 'margin-bottom:8px', text: 'Send test notification', disabled: !supported, onclick: testNotification }));
     out.push(rc);
 
+    // Private sync between devices (encrypted on the device; see js/sync.js)
+    var sc = card([h('h2', { text: 'Private sync' }),
+      h('p', { class: 'muted', text: 'Your data is encrypted on this device with a passphrase only you know, then stored in a private GitHub repo you own. Nobody else can read it, not even GitHub. Use the same repo, token and passphrase on each device.' })]);
+    var sy = Sync.cfg();
+    var repoIn = h('input', { type: 'text', value: sy.repo || '', placeholder: 'yourname/your-private-repo', autocapitalize: 'none', autocorrect: 'off' });
+    var tokIn = h('input', { type: 'password', value: sy.token || '', placeholder: 'Fine-grained token (that repo only)', autocomplete: 'off' });
+    var passIn = h('input', { type: 'password', placeholder: 'Passphrase (not saved, type it each time)', autocomplete: 'off' });
+    function saveCfg() { var c = Sync.cfg(); c.repo = repoIn.value.trim(); c.token = tokIn.value.trim(); Sync.setCfg(c); }
+    repoIn.addEventListener('input', saveCfg); tokIn.addEventListener('input', saveCfg);
+    function needPass() { if (passIn.value.length < 8) { toast('Use a passphrase of at least 8 characters.'); return false; } return true; }
+    sc.appendChild(h('label', { text: 'Private repo' })); sc.appendChild(repoIn);
+    sc.appendChild(h('label', { text: 'Access token' })); sc.appendChild(tokIn);
+    sc.appendChild(h('label', { text: 'Passphrase' })); sc.appendChild(passIn);
+    sc.appendChild(h('div', { class: 'row', style: 'margin-top:12px' }, [
+      h('button', { class: 'primary grow', text: 'Push this device', onclick: function () {
+        if (!needPass()) return; saveCfg(); toast('Encrypting and saving...');
+        Sync.push(St.exportJSON(), passIn.value).then(function () { toast('Saved. Other devices can pull now.'); renderTab(); })
+          .catch(function (e) { toast(e.message); }); } }),
+      h('button', { class: 'grow', text: 'Pull to this device', onclick: function () {
+        if (!needPass()) return; saveCfg();
+        Sync.pull(passIn.value).then(function (text) {
+          if (!confirm('Replace everything on this device with the synced copy?')) return;
+          St.importJSON(text); state = St.state; applyLook(); toast('Pulled'); renderTab();
+        }).catch(function (e) { toast(e.message); }); } })]));
+    sc.appendChild(h('p', { class: 'muted', text: sy.lastSync ? 'Last sync on this device: ' + new Date(sy.lastSync).toLocaleString() : 'Not synced yet.' }));
+    out.push(sc);
+
     // Backup
     var bc = card([h('h2', { text: 'Backup' }), h('p', { class: 'muted', text: 'Your data is stored only on this device. Export a JSON file now and then, and use import to move to another device.' })]);
     bc.appendChild(h('button', { class: 'primary', style: 'margin-right:8px;margin-bottom:8px', text: 'Export JSON', onclick: exportFile }));

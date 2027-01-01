@@ -32,6 +32,7 @@
   }
 
   function save() {
+    state.updatedAt = new Date().toISOString();
     try { localStorage.setItem(S.STORAGE_KEY, JSON.stringify(state)); }
     catch (e) { console.warn('Could not save', e); }
   }
