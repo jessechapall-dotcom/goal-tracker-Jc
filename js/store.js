@@ -21,13 +21,16 @@
     Object.keys(base).forEach(function (k) {
       if (data[k] === undefined || data[k] === null) data[k] = base[k];
     });
-    ['season', 'goal', 'settings'].forEach(function (k) {
+    ['season', 'goal', 'settings', 'training', 'gpa', 'japanese', 'reminderRules'].forEach(function (k) {
       data[k] = Object.assign({}, base[k], data[k]);
     });
-    ['habits', 'schedule', 'funThings', 'newThings'].forEach(function (k) {
+    ['habits', 'schedule', 'funThings', 'newThings', 'sleepPlan', 'courses', 'tasks', 'cuts', 'checkpoints', 'reminders', 'skillTests'].forEach(function (k) {
       if (!Array.isArray(data[k])) data[k] = [];
     });
     data.habits = data.habits.slice(0, S.MAX_HABITS);
+    if (!Array.isArray(data.goal.targets)) data.goal.targets = [];
+    if (!data.settings.startedOn) data.settings.startedOn = dateKey();
+    data.version = 2;
     return data;
   }
 
@@ -83,6 +86,7 @@
   function reset() { state = S.emptyState(); save(); }
 
   window.Store = {
+    normalize: normalize,
     get state() { return state; },
     save: save, uid: uid, day: day,
     dateKey: dateKey, addDays: addDays, parseKey: parseKey, monthKey: monthKey, weekKey: weekKey,

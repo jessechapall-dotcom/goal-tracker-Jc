@@ -2,7 +2,7 @@
 
 A personal goal and habit tracker that installs on an iPhone Home Screen. Plain HTML, CSS and JavaScript: no build step, no npm, no accounts. All data stays on the device (localStorage) with JSON export/import.
 
-This is a first skeleton. It ships with **empty data only**. Nothing about Jesse's real goals, habits or schedule is filled in; that waits for the goal intake. Every field is editable in the app.
+The code ships with **empty data only**. Personal plans are loaded by importing a private JSON file in Settings (never committed here). Every field is editable in the app.
 
 ## Host on GitHub Pages
 

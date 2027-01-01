@@ -1,50 +1,14 @@
 /*
- * app.js - UI for all five tabs. Vanilla JS, no framework.
- * Rule of thumb: text inputs save on "change"/"input" WITHOUT re-rendering (keeps keyboard focus);
- * buttons that change structure (add/remove/toggle) save and then re-render.
+ * app.js - Today, Settings and the tab router. Other screens live in train.js, progress.js and plan.js
+ * and register themselves with UI.screens. Vanilla JS, no framework.
+ * Rule of thumb: text inputs save on "input" WITHOUT re-rendering (keeps keyboard focus);
+ * buttons that change structure save and then re-render.
  */
 (function () {
-  var S = Schema, St = Store, state = St.state;
+  var S = Schema, St = Store, state = St.state, L = Logic, U = UI, h = U.h, toast = U.toast, persist = U.persist, card = U.card;
   var view = document.getElementById('view');
   var currentTab = 'today';
-
-  // ---------- tiny DOM helper ----------
-  function h(tag, props, children) {
-    var el = document.createElement(tag);
-    props = props || {};
-    Object.keys(props).forEach(function (k) {
-      var v = props[k];
-      if (k === 'class') el.className = v;
-      else if (k === 'text') el.textContent = v; // always textContent: never inject user text as HTML
-      else if (k.indexOf('on') === 0) el.addEventListener(k.slice(2), v);
-      else if (v !== false && v !== null && v !== undefined) el.setAttribute(k, v === true ? '' : v);
-    });
-    (children || []).forEach(function (c) {
-      if (c === null || c === undefined || c === false) return;
-      el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-    });
-    return el;
-  }
-  function toast(msg) {
-    var t = document.getElementById('toast');
-    t.textContent = msg; t.classList.add('show');
-    clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove('show'); }, 3200);
-  }
-  function persist() { St.save(); }
-
-  // A labelled text/date/time input bound to obj[key].
-  function field(label, obj, key, type, ph) {
-    var input = h('input', { type: type || 'text', value: obj[key] || '', placeholder: ph || '' });
-    input.addEventListener('input', function () { obj[key] = input.value; persist(); });
-    return h('div', {}, [h('label', { text: label }), input]);
-  }
-  function area(label, obj, key, ph) {
-    var ta = h('textarea', { placeholder: ph || '' });
-    ta.value = obj[key] || '';
-    ta.addEventListener('input', function () { obj[key] = ta.value; persist(); });
-    return h('div', {}, [h('label', { text: label }), ta]);
-  }
-  function card(children, cls) { return h('div', { class: 'card ' + (cls || '') }, children); }
+  var HUB = function () { return state.japanese && state.japanese.hubUrl; };
 
   // ---------- look (theme + accent), stored in settings ----------
   function applyLook() {
@@ -53,10 +17,10 @@
   }
   applyLook();
 
-  // Big date + a ring showing how far through the season you are (empty ring until season dates are set).
+  // Big date + a ring for season progress. Before the season starts it counts down the prep days.
   function todayHero() {
     var now = new Date(), s = state.season, a = s.start && St.parseKey(s.start), b = s.end && St.parseKey(s.end);
-    var has = a && b && b > a, pct = has ? Math.max(0, Math.min(1, (now - a) / (b - a))) : 0, C = 2 * Math.PI * 40;
+    var has = a && b && b > a, prep = has && now < a, pct = has && !prep ? Math.max(0, Math.min(1, (now - a) / (b - a))) : 0, C = 2 * Math.PI * 40;
     var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 100 100');
     [['track', 0], ['arc', C * (1 - pct)]].forEach(function (x) {
@@ -65,8 +29,9 @@
       c.setAttribute('fill', 'none'); c.setAttribute('stroke-width', 9); c.setAttribute('stroke-linecap', 'round');
       c.setAttribute('stroke-dasharray', C); c.setAttribute('stroke-dashoffset', x[1]); svg.appendChild(c);
     });
-    var mid = has ? [h('b', { text: Math.max(1, Math.ceil((now - a) / 86400000) + 1) + '' }), h('span', { text: 'of ' + Math.round((b - a) / 86400000) })]
-                  : [h('b', { text: '-' }), h('span', { text: 'season' })];
+    var mid = !has ? [h('b', { text: '-' }), h('span', { text: 'season' })]
+      : prep ? [h('b', { text: Math.ceil((a - now) / 86400000) + '' }), h('span', { text: 'days to start' })]
+      : [h('b', { text: Math.max(1, Math.ceil((now - a) / 86400000) + 1) + '' }), h('span', { text: 'of ' + Math.round((b - a) / 86400000) })];
     return h('div', { class: 'hero' }, [
       h('div', {}, [h('p', { class: 'eyebrow', text: now.toLocaleDateString(undefined, { weekday: 'long' }) }),
         h('div', { class: 'date-num', text: now.getDate() + '' }),
@@ -75,190 +40,164 @@
     ]);
   }
 
+  // Replies to "what got in the way?": tough on the excuse, never on the person, then a smaller step.
+  var MISS = [
+    ['Slept badly / tired', 'Fair. Sleep is the first fix, so protect tonight. Today, the bad-day version is enough.'],
+    ['Phone pulled me in', 'That one is fixable: start the small version before you open the phone, and keep it charging across the room.'],
+    ['School was heavy', 'School counts. But check: was it really no 10 minutes? The bad-day version takes about that.'],
+    ['Forgot', 'A cue problem, not a you problem. Tie it to something you already do, and check the reminder time.'],
+    ["Didn't feel like it", 'That one is a weak reason, and you know it. Nobody feels like it. Do the smallest version for five minutes, then decide.'],
+    ['Sick or hurt', 'Rest counts. Use a free pass and get well.']
+  ];
+
   // ---------- TODAY ----------
   function renderToday() {
-    var today = St.dateKey(), d = St.day(today), out = [];
+    var today = St.dateKey(), d = St.day(today), out = [], t = new Date(), dw = t.getDay();
     out.push(todayHero());
-    // Main goal reminder
-    if (state.goal.title) out.push(card([h('p', { class: 'eyebrow', text: 'Main goal' }), h('h2', { text: state.goal.title })], 'goal-banner'));
 
-    // Gentle nudge for habits missed yesterday (no streak counters anywhere)
-    var missed = state.habits.filter(St.habitMissedYesterday);
-    if (missed.length) {
-      out.push(card([
-        h('h2', { text: 'A gentle nudge' }),
-        h('p', { text: 'Yesterday slipped by for: ' + missed.map(function (x) { return x.name || 'a habit'; }).join(', ') + '. No big deal. Today just do it, even the bad-day version counts. Aim for never two days in a row.' })
-      ], 'warn'));
+    // Welcome back after a gap: past best moments, no interrogation.
+    var gap = L.daysSinceActivity(state);
+    if (gap >= 3 && Object.keys(state.days).some(function (k) { return L.daysSinceActivity && state.days[k].goodMoment; })) {
+      var best = Object.keys(state.days).sort().reverse().filter(function (k) { return state.days[k].goodMoment; }).slice(0, 3);
+      out.push(card([h('h2', { text: 'Welcome back' }), h('p', { text: 'No reset, no lecture. The weeks you built still count. Some good moments so far:' })]
+        .concat(best.map(function (k) { return h('p', { class: 'muted', text: k + ': ' + state.days[k].goodMoment }); }))
+        .concat([h('p', { text: 'Pick the smallest version today and start there.' })]), 'soft'));
     }
 
-    // 1 to 3 things for the day
+    if (state.goal.title) out.push(card([h('p', { class: 'eyebrow', text: 'Main goal' }), h('h2', { text: state.goal.title })], 'goal-banner'));
+
+    // Missed yesterday: ask what got in the way, answer honestly, offer the small step.
+    var yk = St.dateKey(St.addDays(t, -1)), yd = St.day(yk);
+    state.habits.filter(function (x) { return L.habitMissedYesterday(state, x); }).forEach(function (hb) {
+      var c = card([h('h2', { text: (hb.name || 'A habit') + ' slipped yesterday' })], 'warn');
+      yd.miss = yd.miss || {};
+      var reason = yd.miss[hb.id];
+      if (!reason) {
+        c.appendChild(h('p', { text: 'What got in the way? Pick the closest.' }));
+        MISS.forEach(function (m) { c.appendChild(h('button', { class: 'chip', text: m[0], onclick: function () { yd.miss[hb.id] = m[0]; persist(); renderTab(); } })); });
+      } else {
+        var m = MISS.filter(function (x) { return x[0] === reason; })[0];
+        c.appendChild(h('p', { text: m ? m[1] : 'Noted.' }));
+        c.appendChild(h('p', { class: 'muted', text: 'Smaller step for today: ' + (hb.badDay || 'the bad-day version') + '. It counts fully.' }));
+      }
+      out.push(c);
+    });
+
+    // Today's schedule (classes, study blocks, training, Japanese), with the sleep target.
+    var items = state.schedule.filter(function (s) { return +s.dow === dw; }).sort(function (a, b) { return (a.start || '') < (b.start || '') ? -1 : 1; });
+    var tgt = L.sleepTarget(state, today);
+    var sc = card([h('h2', { text: 'Your day' })]);
+    if (tgt) sc.appendChild(h('p', { class: 'muted', text: 'Wake ' + L.fmt(tgt.wake) + ', in bed by ' + L.fmt(tgt.bed) + '.' }));
+    if (!items.length) sc.appendChild(h('p', { class: 'placeholder', text: 'Nothing scheduled.' }));
+    items.forEach(function (s) {
+      sc.appendChild(h('div', { class: 'slot slot-' + (s.type || 'other') }, [
+        h('span', { class: 'when', text: L.fmt(s.start) + (s.end ? ' to ' + L.fmt(s.end) : '') }), h('span', { text: s.label })]));
+    });
+    out.push(sc);
+
+    // Training for today
+    var ses = L.sessionFor(state, today), wdone = L.workoutDone(state, today), wk = state.training.weeklyTarget;
+    if (ses.exercises.length) {
+      var tc = card([h('h2', { text: ses.kind === 'backup' ? 'Backup training day' : 'Training day' }),
+        h('p', { class: 'muted', text: L.sessionsThisWeek(state) + ' of ' + wk + ' sessions this week. ' + (ses.kind === 'backup' ? 'Counts fully if you missed one.' : '') })]);
+      tc.appendChild(h('button', { class: wdone ? '' : 'primary', text: wdone ? 'Done today. Review it' : 'Open today\'s workout', onclick: function () { go('train'); } }));
+      out.push(tc);
+    }
+
+    // 1 to 3 things, with suggestions from dated tasks
     var things = h('div');
-    d.things.forEach(function (t) {
-      var cb = h('input', { type: 'checkbox' }); cb.checked = !!t.done;
-      cb.addEventListener('change', function () { t.done = cb.checked; persist(); renderTab(); });
+    d.things.forEach(function (th) {
+      var cb = h('input', { type: 'checkbox' }); cb.checked = !!th.done;
+      cb.addEventListener('change', function () { th.done = cb.checked; if (th.taskId) { var tk = state.tasks.filter(function (x) { return x.id === th.taskId; })[0]; if (tk) tk.done = th.done; } persist(); renderTab(); });
       var del = h('button', { class: 'small danger', 'aria-label': 'Remove', text: 'Remove', onclick: function () {
-        d.things = d.things.filter(function (x) { return x !== t; }); persist(); renderTab(); } });
+        d.things = d.things.filter(function (x) { return x !== th; }); persist(); renderTab(); } });
       things.appendChild(h('div', { class: 'row' }, [
-        h('label', { class: 'check grow', style: 'margin:0;color:inherit;font-size:inherit' }, [cb, h('span', { class: t.done ? 'done-text' : '', text: t.text })]), del]));
+        h('label', { class: 'check grow', style: 'margin:0;color:inherit;font-size:inherit' }, [cb, h('span', { class: th.done ? 'done-text' : '', text: th.text })]), del]));
     });
     var thingsCard = card([h('h2', { text: 'Your 1 to 3 things' }), things]);
     if (d.things.length < S.MAX_DAY_THINGS) {
+      var picked = d.things.map(function (x) { return x.taskId; });
+      var due = state.tasks.filter(function (x) { return !x.done && picked.indexOf(x.id) < 0; })
+        .sort(function (a, b) { return (a.date || '9999') < (b.date || '9999') ? -1 : 1; }).slice(0, 3);
+      if (due.length) thingsCard.appendChild(h('p', { class: 'muted', text: 'Coming up (tap to make it one of today\'s things):' }));
+      due.forEach(function (tk) {
+        thingsCard.appendChild(h('button', { class: 'chip', text: (tk.date ? tk.date.slice(5) + ' ' : '') + tk.text, onclick: function () {
+          d.things.push({ id: St.uid(), text: tk.text, done: false, taskId: tk.id }); persist(); renderTab(); } }));
+      });
       var inp = h('input', { type: 'text', placeholder: d.things.length ? 'Another thing (optional)' : 'What matters today?' });
-      var add = function () {
-        var v = inp.value.trim(); if (!v) return;
-        d.things.push({ id: St.uid(), text: v, done: false }); persist(); renderTab();
-      };
+      var add = function () { var v = inp.value.trim(); if (!v) return; d.things.push({ id: St.uid(), text: v, done: false }); persist(); renderTab(); };
       inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') add(); });
-      thingsCard.appendChild(h('div', { class: 'row' }, [inp, h('button', { class: 'primary', text: 'Add', onclick: add })]));
+      thingsCard.appendChild(h('div', { class: 'row', style: 'margin-top:8px' }, [inp, h('button', { class: 'primary', text: 'Add', onclick: add })]));
     } else {
       thingsCard.appendChild(h('p', { class: 'muted', text: 'Three is plenty. Finish these first.' }));
     }
     out.push(thingsCard);
 
-    // Habit check-in: normal or bad-day version
+    // Habit check-in: normal, bad-day (counts fully) or a free pass (one per habit per week)
     var hc = card([h('h2', { text: 'Habit check-in' })]);
-    if (!state.habits.length) hc.appendChild(h('p', { class: 'placeholder', text: 'No habits yet. Add up to 3 on the Goals tab.' }));
+    if (!state.habits.length) hc.appendChild(h('p', { class: 'placeholder', text: 'No habits yet. Add up to 3 on the Plan tab.' }));
     state.habits.forEach(function (hb) {
-      var cur = d.habits[hb.id];
+      if (hb.createdAt && hb.createdAt > today) { hc.appendChild(h('p', { class: 'muted', text: (hb.name || 'A habit') + ' starts ' + hb.createdAt.slice(5) + '.' })); return; }
+      var cur = d.habits[hb.id], target = hb.weeklyTarget || 5, count = L.habitWeekCount(state, hb), usedPass = L.passUsed(state, hb) && cur !== 'pass';
       function mark(v) { if (d.habits[hb.id] === v) delete d.habits[hb.id]; else d.habits[hb.id] = v; persist(); renderTab(); }
+      var pips = h('div', { class: 'pips' }); for (var i = 0; i < target; i++) pips.appendChild(h('i', { class: i < count ? 'on' : '' }));
       hc.appendChild(h('div', { class: 'habit' }, [
-        h('strong', { text: hb.name || '(unnamed habit)' }),
+        h('div', { class: 'between' }, [h('strong', { text: hb.name || '(unnamed habit)' }), h('span', { class: 'muted', text: count + ' of ' + target + ' this week' })]), pips,
         h('div', { class: 'habit-btns' }, [
           h('button', { class: cur === 'normal' ? 'on' : '', text: 'Normal: ' + (hb.normal || '...'), onclick: function () { mark('normal'); } }),
-          h('button', { class: cur === 'badDay' ? 'on' : '', text: 'Bad day: ' + (hb.badDay || '...'), onclick: function () { mark('badDay'); } })
-        ])
+          h('button', { class: cur === 'badDay' ? 'on' : '', text: 'Bad day: ' + (hb.badDay || '...'), onclick: function () { mark('badDay'); } })]),
+        h('button', { class: 'small ghost' + (cur === 'pass' ? ' on' : ''), text: cur === 'pass' ? 'Free pass used today' : (usedPass ? 'Free pass already used this week' : 'Use this week\'s free pass'),
+          disabled: usedPass, onclick: function () { mark('pass'); } }),
+        hb.likelySlip ? h('p', { class: 'muted', text: 'Likely slip: ' + hb.likelySlip }) : null
       ]));
     });
     out.push(hc);
 
-    // Evening: one good moment
-    var ev = card([h('h2', { text: 'Evening: one good moment' }), h('p', { class: 'muted', text: 'What is one good moment from today?' })]);
+    // Sleep (quick log) and Japanese minutes
+    var sl = card([h('h2', { text: 'Sleep' })]);
+    sl.appendChild(h('p', { class: 'muted', text: tgt ? 'Target today: wake ' + L.fmt(tgt.wake) + ', in bed by ' + L.fmt(tgt.bed) + '.' : 'Set a sleep plan on the Plan tab.' }));
+    sl.appendChild(h('div', { class: 'row' }, [
+      h('div', { class: 'grow' }, [h('label', { text: 'Woke at' }), timeIn(d, 'wake', tgt && tgt.wake)]),
+      h('div', { class: 'grow' }, [h('label', { text: 'In bed last night' }), timeIn(d, 'bed', tgt && tgt.bed)])]));
+    out.push(sl);
+
+    var jp = card([h('h2', { text: 'Japanese' })]);
+    jp.appendChild(h('p', { class: 'muted', text: (d.jpMinutes || 0) + ' minutes today. Lesson ' + (state.japanese.currentLesson || '-') + ' in progress.' }));
+    var jrow = h('div', { class: 'row' });
+    [10, 20, 30].forEach(function (n) {
+      jrow.appendChild(h('button', { class: 'grow small', text: '+' + n + ' min', onclick: function () { d.jpMinutes = (d.jpMinutes || 0) + n; persist(); renderTab(); } }));
+    });
+    jrow.appendChild(h('button', { class: 'small danger', text: 'Reset', onclick: function () { d.jpMinutes = 0; persist(); renderTab(); } }));
+    jp.appendChild(jrow);
+    if (HUB()) jp.appendChild(h('a', { class: 'linkbtn', href: HUB(), target: '_blank', rel: 'noopener', text: 'Open my Japanese hub' }));
+    out.push(jp);
+
+    // Reminders planned for today
+    var rems = L.remindersForDay(state, today);
+    if (rems.length) {
+      var rc = card([h('h2', { text: 'Reminders today' }), h('p', { class: 'muted', text: 'At most ' + (state.reminderRules.max || 3) + ' a day, quiet in class and late.' })]);
+      rems.forEach(function (r) { rc.appendChild(h('div', { class: 'slot' }, [h('span', { class: 'when', text: L.fmt(r.time) }), h('span', { text: r.label + (r.muted ? ' (muted: ' + r.muted + ')' : '') })])); });
+      out.push(rc);
+    }
+
+    // Evening: quick recap (first week only), one good moment
+    var firstWeek = St.parseKey(state.settings.startedOn || today), inWeek1 = (t - firstWeek) / 86400000 < 7;
+    var ev = card([h('h2', { text: 'Evening' })]);
+    if (inWeek1) {
+      ev.appendChild(h('label', { text: 'Quick recap: where did your time really go today?' }));
+      var rt = h('textarea', { placeholder: 'A line or two. This week is just to see the real pattern.' }); rt.value = d.recap || '';
+      rt.addEventListener('input', function () { d.recap = rt.value; persist(); }); ev.appendChild(rt);
+    }
+    ev.appendChild(h('label', { text: 'One good moment from today' }));
     var ta = h('textarea', { placeholder: 'A small moment is fine.' }); ta.value = d.goodMoment || '';
     ta.addEventListener('input', function () { d.goodMoment = ta.value; persist(); });
-    ev.appendChild(ta);
-    out.push(ev);
-
+    ev.appendChild(ta); out.push(ev);
     return out;
   }
-
-  // ---------- GOALS ----------
-  function renderGoals() {
-    var out = [h('p', { class: 'eyebrow', text: 'Your season' }), h('h1', { text: 'Goals' })], g = state.goal, s = state.season;
-
-    // Season + 6-month progress bar
-    var sc = card([h('h2', { text: 'Season' }),
-      h('p', { class: 'muted', text: 'Set start and end dates (about six months). Left empty until you choose.' }),
-      field('Start', s, 'start', 'date'), field('End', s, 'end', 'date')]);
-    var pbox = h('div', { style: 'margin-top:12px' });
-    function drawProgress() {
-      pbox.textContent = '';
-      var a = s.start && St.parseKey(s.start), b = s.end && St.parseKey(s.end);
-      if (!a || !b || b <= a) { pbox.appendChild(h('p', { class: 'placeholder', text: 'Progress bar appears once start and end dates are set.' })); return; }
-      var pct = Math.max(0, Math.min(100, (Date.now() - a) / (b - a) * 100));
-      var left = Math.max(0, Math.ceil((b - Date.now()) / 86400000));
-      pbox.appendChild(h('div', { class: 'bar', role: 'progressbar', 'aria-valuenow': Math.round(pct), 'aria-valuemin': 0, 'aria-valuemax': 100 }, [h('i', { style: 'width:' + pct + '%' })]));
-      pbox.appendChild(h('p', { class: 'muted', text: Math.round(pct) + '% of the season, ' + left + ' days left' }));
-    }
-    sc.querySelectorAll('input').forEach(function (i) { i.addEventListener('input', drawProgress); });
-    drawProgress(); sc.appendChild(pbox); out.push(sc);
-
-    // Main goal with flexible deadline
-    out.push(card([h('h2', { text: 'Main goal' }),
-      field('Goal', g, 'title', 'text', 'Not set yet'),
-      area('Why it matters', g, 'why'),
-      h('p', { class: 'muted', style: 'margin-top:12px', text: 'Flexible deadline: a target, with an easier soft date and a stretch date.' }),
-      field('Soft date (easier)', g, 'softDate', 'date'),
-      field('Target date', g, 'targetDate', 'date'),
-      field('Stretch date', g, 'stretchDate', 'date'),
-      field('Sub goal', g, 'subGoal', 'text', 'Optional smaller step')]));
-
-    // Habits (max 3)
-    var hc = card([h('h2', { text: 'Habits (max ' + S.MAX_HABITS + ')' }),
-      h('p', { class: 'muted', text: 'Each has a normal version and a smaller bad-day version.' })]);
-    state.habits.forEach(function (hb) {
-      hc.appendChild(h('div', { style: 'border-top:1px solid var(--line);padding-top:8px;margin-top:8px' }, [
-        field('Habit', hb, 'name', 'text', 'Name'),
-        field('Normal version', hb, 'normal', 'text', 'e.g. the full version'),
-        field('Bad day version (smaller)', hb, 'badDay', 'text', 'e.g. the tiny version'),
-        h('button', { class: 'small danger', style: 'margin-top:8px', text: 'Remove habit', onclick: function () {
-          if (!confirm('Remove this habit? Past check-ins stay in your data.')) return;
-          state.habits = state.habits.filter(function (x) { return x !== hb; }); persist(); renderTab(); } })
-      ]));
-    });
-    hc.appendChild(h('button', { class: 'primary', style: 'margin-top:12px', text: 'Add habit', onclick: function () {
-      if (state.habits.length >= S.MAX_HABITS) {
-        toast('Three habits is the limit. Fewer habits means they actually stick. Remove one to add another.'); return; }
-      state.habits.push({ id: St.uid(), name: '', normal: '', badDay: '', createdAt: St.dateKey() });
-      persist(); renderTab();
-    } }));
-    if (state.habits.length >= S.MAX_HABITS) hc.appendChild(h('p', { class: 'muted', style: 'margin-top:8px', text: 'You have 3 habits, which is the cap. That is on purpose: keep it small.' }));
-    out.push(hc);
-    return out;
-  }
-
-  // ---------- SCHEDULE ----------
-  function renderSchedule() {
-    var out = [h('h1', { text: 'Schedule' })];
-    var c = card([h('p', { class: 'muted', text: 'Simple time blocks for your day. The reminder time is saved here; see Settings for what reminders can and cannot do yet.' })]);
-    state.schedule.sort(function (a, b) { return (a.time || '99') < (b.time || '99') ? -1 : 1; });
-    if (!state.schedule.length) c.appendChild(h('p', { class: 'placeholder', text: 'No blocks yet.' }));
-    state.schedule.forEach(function (b) {
-      var time = h('input', { type: 'time', class: 'time', value: b.time || '', 'aria-label': 'Start time' });
-      time.addEventListener('change', function () { b.time = time.value; persist(); renderTab(); });
-      var label = h('input', { type: 'text', value: b.label || '', placeholder: 'What happens here' });
-      label.addEventListener('input', function () { b.label = label.value; persist(); });
-      var rem = h('input', { type: 'time', class: 'time', value: b.reminder || '', 'aria-label': 'Reminder time' });
-      rem.addEventListener('change', function () { b.reminder = rem.value; persist(); });
-      c.appendChild(h('div', { style: 'border-top:1px solid var(--line);padding-top:8px;margin-top:8px' }, [
-        h('div', { class: 'row' }, [time, label]),
-        h('div', { class: 'row' }, [h('span', { class: 'muted', text: 'Reminder' }), rem, h('span', { class: 'grow' }),
-          h('button', { class: 'small danger', text: 'Remove', onclick: function () {
-            state.schedule = state.schedule.filter(function (x) { return x !== b; }); persist(); renderTab(); } })])
-      ]));
-    });
-    c.appendChild(h('button', { class: 'primary', style: 'margin-top:12px', text: 'Add time block', onclick: function () {
-      state.schedule.push({ id: St.uid(), time: '', label: '', reminder: '' }); persist(); renderTab(); } }));
-    out.push(c);
-    return out;
-  }
-
-  // ---------- REVIEW (weekly + monthly) ----------
-  function renderReview() {
-    var out = [h('h1', { text: 'Review' })], wk = St.weekKey(), mo = St.monthKey();
-
-    var rv = state.reviews[wk] || (state.reviews[wk] = { answers: {} });
-    var rc = card([h('h2', { text: 'Weekly review (15 minutes)' }), h('p', { class: 'muted', text: 'Week ' + wk + '. Set a timer and answer briefly.' })]);
-    S.REVIEW_PROMPTS.forEach(function (q, i) {
-      var ta = h('textarea'); ta.value = rv.answers[i] || '';
-      ta.addEventListener('input', function () { rv.answers[i] = ta.value; persist(); });
-      rc.appendChild(h('label', { text: q })); rc.appendChild(ta);
-    });
-    out.push(rc);
-
-    out.push(listCard('One fun thing this week', 'Plan something just for enjoyment.', state.funThings, 'week', wk, 'Fun thing'));
-    out.push(listCard('One new thing this month', 'Try something you have not done before.', state.newThings, 'month', mo, 'New thing'));
-    return out;
-  }
-  // Generic card for "fun thing per week" / "new thing per month" lists.
-  function listCard(title, sub, list, periodKey, period, ph) {
-    var c = card([h('h2', { text: title }), h('p', { class: 'muted', text: sub })]);
-    var mine = list.filter(function (x) { return x[periodKey] === period; });
-    mine.forEach(function (it) {
-      var cb = h('input', { type: 'checkbox' }); cb.checked = !!it.done;
-      cb.addEventListener('change', function () { it.done = cb.checked; persist(); renderTab(); });
-      c.appendChild(h('div', { class: 'row' }, [
-        h('label', { class: 'check grow', style: 'margin:0;color:inherit;font-size:inherit' }, [cb, h('span', { class: it.done ? 'done-text' : '', text: it.text })]),
-        h('button', { class: 'small danger', text: 'Remove', onclick: function () {
-          var i = list.indexOf(it); if (i >= 0) list.splice(i, 1); persist(); renderTab(); } })]));
-    });
-    var inp = h('input', { type: 'text', placeholder: ph });
-    var add = function () {
-      var v = inp.value.trim(); if (!v) return;
-      var o = { id: St.uid(), text: v, done: false }; o[periodKey] = period; list.push(o); persist(); renderTab();
-    };
-    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') add(); });
-    c.appendChild(h('div', { class: 'row' }, [inp, h('button', { class: 'primary', text: 'Add', onclick: add })]));
-    return c;
+  function timeIn(d, key, ph) {
+    var i = h('input', { type: 'time', value: d[key] || '' });
+    i.addEventListener('change', function () { d[key] = i.value; persist(); });
+    return i;
   }
 
   // ---------- SETTINGS ----------
@@ -363,21 +302,41 @@
     }).catch(function (e) { toast('Could not show: ' + e.message); });
   }
 
+  // Local notifications while the app is open: schedule today's remaining reminders with timers.
+  var timers = [];
+  function scheduleReminders() {
+    timers.forEach(clearTimeout); timers = [];
+    if (!('Notification' in window) || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return;
+    var now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
+    L.remindersForDay(state, St.dateKey()).forEach(function (r) {
+      var delay = (L.mins(r.time) - nowM) * 60000 - now.getSeconds() * 1000;
+      if (r.muted || delay <= 0 || delay > 86400000) return;
+      timers.push(setTimeout(function () {
+        navigator.serviceWorker.ready.then(function (reg) { return reg.showNotification(r.label, { body: r.body || 'Open the app', icon: 'icons/icon-192.png', tag: 'rem-' + r.id }); });
+      }, delay));
+    });
+  }
+
   // ---------- routing ----------
-  var renderers = { today: renderToday, goals: renderGoals, schedule: renderSchedule, review: renderReview, settings: renderSettings };
+  function go(tab) { currentTab = tab; renderTab(); window.scrollTo(0, 0); }
   function renderTab() {
     var sy = window.scrollY;
     view.textContent = '';
-    renderers[currentTab]().forEach(function (n) { view.appendChild(n); });
+    var fn = U.screens[currentTab] || renderToday;
+    fn().forEach(function (n) { view.appendChild(n); });
     document.querySelectorAll('#tabbar button').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === currentTab); });
     window.scrollTo(0, sy);
+    scheduleReminders();
   }
+  U.rerender = renderTab; U.go = go; U.applyLook = applyLook; U.getState = function () { return St.state; };
+  U.screens.today = renderToday; U.screens.settings = renderSettings;
   document.querySelectorAll('#tabbar button').forEach(function (b) {
-    b.addEventListener('click', function () { currentTab = b.dataset.tab; renderTab(); window.scrollTo(0, 0); });
+    b.addEventListener('click', function () { go(b.dataset.tab); });
   });
-  // Re-render Today when the app returns to the foreground (new day, etc.)
   document.addEventListener('visibilitychange', function () { if (!document.hidden && currentTab === 'today') renderTab(); });
 
+  var hashTab = (location.hash || '').replace('#', '');
+  if (U.screens[hashTab]) currentTab = hashTab;   // deep link, e.g. index.html#train
   renderTab();
 
   if ('serviceWorker' in navigator) {
