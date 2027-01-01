@@ -240,7 +240,7 @@
 
     // Private sync between devices (encrypted on the device; see js/sync.js)
     var sc = card([h('h2', { text: 'Private sync' }),
-      h('p', { class: 'muted', text: 'Your data is encrypted on this device with a passphrase only you know, then stored in a private GitHub repo you own. Nobody else can read it, not even GitHub. Use the same repo, token and passphrase on each device.' })]);
+      h('p', { class: 'muted', text: 'Your data is encrypted on this device with a passphrase only you know, then stored in a private GitHub repo you own. Nobody else can read it, not even GitHub. Use the same repo, token and passphrase on each device. One exception: phone times sent by your iPhone shortcut sit in that private repo unencrypted.' })]);
     var sy = Sync.cfg();
     var repoIn = h('input', { type: 'text', value: sy.repo || '', placeholder: 'yourname/your-private-repo', autocapitalize: 'none', autocorrect: 'off' });
     var tokIn = h('input', { type: 'password', value: sy.token || '', placeholder: 'Fine-grained token (that repo only)', autocomplete: 'off' });

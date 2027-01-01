@@ -67,11 +67,11 @@
         newThings: [],
         reviews: {},
         // days[key]: { things, habits:{id:'normal'|'badDay'|'pass'}, goodMoment, wake, bed, jpMinutes, recap,
-        //   workout:{ done, feel, ex:{ exId:{ sets:[n], load:'' } } }, miss:{habitId:reason}, imported:{...optional health data} }
+        //   workout:{ done, feel, ex:{ exId:{ sets:[n], load:'' } } }, miss:{habitId:reason}, imported:{ phone:{app:min}, web:{site:min}, steps, sleepMin, restingHr, at } (see phone.js) }
         days: {},
         weights: {},          // { 'YYYY-MM-DD': number }
         skillTests: [],       // [{ date, pullups, lsit:'ladder step text' }]
-        settings: { remindersAsked: false, theme: 'auto', accent: 'seal', startedOn: '' }
+        settings: { remindersAsked: false, theme: 'auto', accent: 'seal', startedOn: '', phoneSeen: '' }
       };
     }
   };
