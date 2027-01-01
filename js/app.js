@@ -354,7 +354,15 @@
   }
 
   // ---------- routing ----------
-  function go(tab) { currentTab = tab; renderTab(); window.scrollTo(0, 0); }
+  // Each tab keeps its own scroll position (HIG: preserve state across tab switches).
+  var scrollPos = {};
+  function go(tab) { scrollPos[currentTab] = window.scrollY; currentTab = tab; renderTab(); window.scrollTo(0, scrollPos[tab] || 0); }
+  var navbar = document.getElementById('navbar');
+  function updateNavbar() {
+    var h1 = view.querySelector('h1'); navbar.textContent = h1 ? h1.textContent : (currentTab === 'today' ? 'Today' : '');
+    navbar.classList.toggle('show', !!h1 && window.scrollY > 70);
+  }
+  window.addEventListener('scroll', function () { navbar.classList.toggle('show', !!navbar.textContent && window.scrollY > 70); }, { passive: true });
   function renderTab() {
     var sy = window.scrollY;
     view.textContent = '';
@@ -362,12 +370,13 @@
     fn().forEach(function (n) { view.appendChild(n); });
     document.querySelectorAll('#tabbar button').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === currentTab); });
     window.scrollTo(0, sy);
+    updateNavbar();
     scheduleReminders();
   }
   U.rerender = renderTab; U.go = go; U.applyLook = applyLook; U.getState = function () { return St.state; };
   U.screens.today = renderToday; U.screens.settings = renderSettings;
   document.querySelectorAll('#tabbar button').forEach(function (b) {
-    b.addEventListener('click', function () { go(b.dataset.tab); });
+    b.addEventListener('click', function () { if (b.dataset.tab === currentTab) window.scrollTo({ top: 0, behavior: 'smooth' }); else go(b.dataset.tab); });  // tap the active tab to scroll to top
   });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && currentTab === 'today') renderTab(); });
 

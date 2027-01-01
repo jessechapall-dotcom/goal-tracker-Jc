@@ -4,7 +4,7 @@
  * Theme: <html data-theme="auto|ink|paper">, accent: <html data-accent="seal|indigo|jade|gold">. Set in Settings.
  */
 :root {
-  --bg:#f3ede1; --bg2:#ebe3d3; --card:#fbf7ee; --text:#1c1a17; --muted:#7a7266; --line:#ddd3bf;
+  --bg:#f3ede1; --bg2:#ebe3d3; --card:#fbf7ee; --text:#1c1a17; --muted:#655d51; --line:#ddd3bf;
   --accent:#c8321f; --accent-2:#e8862f; --accent-text:#fff8ee; --ok:#3f7d58; --warn:#a8610f; --warn-bg:#f6e6c6;
   --shadow:0 1px 0 rgba(255,255,255,.7) inset, 0 10px 24px -16px rgba(60,40,10,.45);
   --display: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
@@ -29,14 +29,26 @@
   --shadow:0 1px 0 rgba(255,255,255,.04) inset, 0 14px 28px -18px rgba(0,0,0,.9);
   color-scheme: dark;
 }
-:root[data-accent="seal"]   { --accent:#d23a25; --accent-2:#f0902f; }
+/* Accents: each passes 4.5:1 as text on its theme (checked). Light theme first, then dark. */
+:root[data-accent="seal"]   { --accent:#c8321f; --accent-2:#e8862f; --accent-text:#fff8ee; }
 :root[data-accent="indigo"] { --accent:#3b4fc4; --accent-2:#7b8cf0; --accent-text:#f5f6ff; }
-:root[data-accent="jade"]   { --accent:#2f8f6b; --accent-2:#8ed1a6; --accent-text:#f2fff8; }
-:root[data-accent="gold"]   { --accent:#c79a2a; --accent-2:#f1d27a; --accent-text:#1d1606; }
+:root[data-accent="jade"]   { --accent:#23785a; --accent-2:#6cc3a0; --accent-text:#f2fff8; }
+:root[data-accent="gold"]   { --accent:#8f6a0a; --accent-2:#d9b24a; --accent-text:#fff8ee; }
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="seal"]:not([data-theme="paper"])   { --accent:#f0664f; --accent-2:#f0a04f; --accent-text:#1a0d08; }
+  :root[data-accent="indigo"]:not([data-theme="paper"]) { --accent:#8d9cff; --accent-2:#b3bdff; --accent-text:#0d1033; }
+  :root[data-accent="jade"]:not([data-theme="paper"])   { --accent:#4fc596; --accent-2:#8ee0bd; --accent-text:#06241a; }
+  :root[data-accent="gold"]:not([data-theme="paper"])   { --accent:#e2b445; --accent-2:#f3d57c; --accent-text:#241a03; }
+}
+:root[data-theme="ink"][data-accent="seal"]   { --accent:#f0664f; --accent-2:#f0a04f; --accent-text:#1a0d08; }
+:root[data-theme="ink"][data-accent="indigo"] { --accent:#8d9cff; --accent-2:#b3bdff; --accent-text:#0d1033; }
+:root[data-theme="ink"][data-accent="jade"]   { --accent:#4fc596; --accent-2:#8ee0bd; --accent-text:#06241a; }
+:root[data-theme="ink"][data-accent="gold"]   { --accent:#e2b445; --accent-2:#f3d57c; --accent-text:#241a03; }
 
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-html { background:var(--bg); }
-body { margin:0; color:var(--text); font:17px/1.45 var(--body); min-height:100vh;
+/* Dynamic Type: Safari scales this with the iPhone text size setting (Settings > Display > Text Size). All sizes below are rem. */
+html { background:var(--bg); font:-apple-system-body; font-size:max(17px, 1rem); -webkit-text-size-adjust:100%; }
+body { margin:0; color:var(--text); font-family:var(--body); font-size:1rem; line-height:1.45; min-height:100vh;
   background:
     radial-gradient(120% 60% at 100% -10%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 60%),
     radial-gradient(90% 50% at -10% 0%, color-mix(in srgb, var(--accent-2) 10%, transparent), transparent 55%),
@@ -47,10 +59,10 @@ main { padding:calc(18px + var(--sat)) calc(18px + var(--sar)) calc(var(--tab-h)
 @keyframes rise { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
 @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
 
-h1 { font:700 40px/1.05 var(--display); letter-spacing:-.02em; margin:6px 0 4px; }
-h2 { font:650 21px/1.2 var(--display); letter-spacing:-.01em; margin:0 0 8px; }
-p { margin:0 0 10px; } .muted { color:var(--muted); font-size:15px; }
-.eyebrow { text-transform:uppercase; letter-spacing:.16em; font-size:12px; font-weight:700; color:var(--accent); margin:0 0 2px; }
+h1 { font:700 2.35rem/1.08 var(--display); letter-spacing:-.02em; margin:6px 0 4px; }
+h2 { font:650 1.24rem/1.2 var(--display); letter-spacing:-.01em; margin:0 0 8px; }
+p { margin:0 0 10px; } .muted { color:var(--muted); font-size:.9rem; }
+.eyebrow { text-transform:uppercase; letter-spacing:.16em; font-size:.75rem; font-weight:700; color:var(--accent); margin:0 0 2px; }
 .card { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:18px; margin-bottom:14px;
   box-shadow:var(--shadow); }
 .card.warn { background:var(--warn-bg); border-color:color-mix(in srgb, var(--warn) 55%, transparent); }
@@ -59,7 +71,7 @@ p { margin:0 0 10px; } .muted { color:var(--muted); font-size:15px; }
 .hero { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:2px 0 20px; }
 .hero .date-num { font:700 84px/0.9 var(--display); letter-spacing:-.04em;
   background:linear-gradient(160deg, var(--text) 30%, var(--accent)); -webkit-background-clip:text; background-clip:text; color:transparent; }
-.hero .date-sub { font-size:15px; color:var(--muted); margin-top:4px; }
+.hero .date-sub { font-size:.9rem; color:var(--muted); margin-top:4px; }
 .ring { position:relative; width:92px; height:92px; flex:0 0 92px; }
 .ring svg { width:100%; height:100%; transform:rotate(-90deg); }
 .ring .track { stroke:color-mix(in srgb, var(--muted) 35%, transparent); } .ring .arc { stroke:var(--accent); transition:stroke-dashoffset .6s ease; }
@@ -69,7 +81,7 @@ p { margin:0 0 10px; } .muted { color:var(--muted); font-size:15px; }
 .goal-banner h2 { font-size:24px; margin:0; }
 
 /* ---- forms ---- */
-label { display:block; font-size:13px; color:var(--muted); margin:12px 0 5px; letter-spacing:.02em; }
+label { display:block; font-size:.82rem; color:var(--muted); margin:12px 0 5px; letter-spacing:.02em; }
 input,textarea,select { width:100%; min-height:50px; padding:11px 14px; font:inherit; color:var(--text);
   background:var(--bg2); border:1px solid var(--line); border-radius:14px; transition:border-color .15s, box-shadow .15s; }
 input:focus,textarea:focus,select:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
@@ -80,7 +92,7 @@ button:active { transform:scale(.97); }
 button.primary { background:linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 70%, var(--accent-2)));
   color:var(--accent-text); border-color:transparent; box-shadow:0 8px 18px -10px var(--accent); }
 button.danger { color:#d4452f; background:transparent; }
-button.small { min-height:44px; padding:6px 13px; font-size:15px; }
+button.small { min-height:44px; padding:6px 13px; font-size:.9rem; }
 button:disabled { opacity:.45; }
 .row { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
 .row > input { flex:1; } .row > .time { flex:0 0 124px; }
@@ -96,9 +108,9 @@ button:disabled { opacity:.45; }
 
 /* ---- habits: two big tap targets, done state shows a seal stamp ---- */
 .habit { margin-bottom:16px; }
-.habit strong { font:650 18px var(--display); }
+.habit strong { font:650 1.06rem var(--display); }
 .habit-btns { display:flex; gap:8px; margin-top:8px; }
-.habit-btns button { flex:1; font-weight:500; font-size:15px; text-align:left; line-height:1.25; position:relative; overflow:hidden; }
+.habit-btns button { flex:1; font-weight:500; font-size:.9rem; text-align:left; line-height:1.25; position:relative; overflow:hidden; }
 .habit-btns button.on { padding-right:48px; background:color-mix(in srgb, var(--ok) 18%, var(--card)); border-color:var(--ok); color:var(--text); font-weight:650; }
 .habit-btns button.on::after { content:"\6E08"; position:absolute; right:8px; top:50%; width:34px; height:34px; margin-top:-17px;
   display:grid; place-content:center; font:700 17px var(--display); color:var(--accent-text); background:var(--accent);
@@ -119,7 +131,7 @@ button:disabled { opacity:.45; }
   display:flex; padding:4px; border-radius:26px; z-index:10;
   background:color-mix(in srgb, var(--card) 82%, transparent); -webkit-backdrop-filter:blur(18px) saturate(1.4); backdrop-filter:blur(18px) saturate(1.4);
   border:1px solid var(--line); box-shadow:0 16px 34px -14px rgba(0,0,0,.5); }
-#tabbar button { flex:1; border:0; border-radius:22px; background:none; min-height:54px; font-size:11px; font-weight:600; letter-spacing:.02em;
+#tabbar button { flex:1; border:0; border-radius:22px; background:none; min-height:54px; font-size:.7rem; font-weight:600; letter-spacing:.02em;
   color:var(--muted); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; padding:4px 0; }
 #tabbar button svg { width:23px; height:23px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 #tabbar button.active { color:var(--accent-text); background:var(--accent); box-shadow:0 8px 16px -10px var(--accent); }
@@ -131,10 +143,10 @@ button:disabled { opacity:.45; }
 /* ---- added for the full tracker ---- */
 .between { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
 .item { border-top:1px solid var(--line); padding-top:8px; margin-top:10px; }
-.chip { display:inline-block; min-height:44px; margin:4px 6px 4px 0; padding:8px 14px; border-radius:22px; font-weight:500; font-size:15px; text-align:left; }
+.chip { display:inline-block; min-height:44px; margin:4px 6px 4px 0; padding:8px 14px; border-radius:22px; font-weight:500; font-size:.9rem; text-align:left; }
 .slot { display:flex; gap:12px; padding:9px 0; border-top:1px solid var(--line); align-items:baseline; }
 .slot:first-of-type { border-top:0; }
-.slot .when { flex:0 0 104px; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.slot .when { flex:0 0 6.5rem; font-size:.75rem; color:var(--muted); font-variant-numeric:tabular-nums; }
 .slot-class { border-left:3px solid var(--accent); padding-left:10px; } .slot-study { border-left:3px solid var(--accent-2); padding-left:10px; }
 .slot-train, .slot-japanese { border-left:3px solid var(--ok); padding-left:10px; }
 .pips { display:flex; gap:5px; margin:6px 0 8px; } .pips i { flex:1; height:7px; border-radius:4px; background:var(--line); max-width:38px; } .pips i.on { background:var(--accent); }
@@ -152,6 +164,23 @@ details.sec[open] > summary { margin-bottom:8px; }
 .calcol i.lv1 { background:color-mix(in srgb, var(--accent) 30%, var(--line)); } .calcol i.lv2 { background:color-mix(in srgb, var(--accent) 55%, var(--line)); }
 .calcol i.lv3 { background:color-mix(in srgb, var(--accent) 80%, var(--line)); } .calcol i.lv4 { background:var(--accent); } .calcol i.lvf { background:transparent; border:1px dashed var(--line); }
 .chart { width:100%; height:auto; margin-top:8px; } .chart .cl { stroke:var(--accent); stroke-width:2.5; } .chart .cd { fill:var(--accent); }
-.chart .cg { stroke:var(--muted); stroke-dasharray:4 4; opacity:.6; } .chart .ct { fill:var(--muted); font-size:10px; }
+.chart .cg { stroke:var(--muted); stroke-dasharray:4 4; opacity:.6; } .chart .ct { fill:var(--muted); font-size:11px; }
 .linkbtn:active { transform:scale(.98); }
-#tabbar button { font-size:10.5px; }
+
+
+/* ---- Apple HIG pass ---- */
+/* Compact title bar: the large title collapses into this when you scroll (HIG: large titles on top-level screens). */
+#navbar { position:fixed; top:0; left:0; right:0; z-index:9; padding:calc(var(--sat) + 6px) 16px 8px; text-align:center; font:650 1.02rem var(--body);
+  background:color-mix(in srgb, var(--bg) 78%, transparent); -webkit-backdrop-filter:blur(18px) saturate(1.4); backdrop-filter:blur(18px) saturate(1.4);
+  border-bottom:1px solid var(--line); opacity:0; transform:translateY(-8px); pointer-events:none; transition:opacity .2s, transform .2s; }
+#navbar.show { opacity:1; transform:none; }
+/* Increase Contrast setting: stronger borders and text */
+@media (prefers-contrast: more) {
+  :root { --line:#8a8072; --muted:#4a443a; } 
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="paper"]) { --line:#8b8376; --muted:#cfc7b8; } }
+}
+/* Tap feedback on every control, visible focus for keyboard and switch control users */
+button:focus-visible, a:focus-visible, summary:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+button:active, .linkbtn:active { filter:brightness(.94); }
+/* Landscape: keep controls clear of the notch */
+@media (orientation: landscape) { main { padding-left:calc(24px + var(--sal)); padding-right:calc(24px + var(--sar)); } #tabbar { max-width:560px; } }
