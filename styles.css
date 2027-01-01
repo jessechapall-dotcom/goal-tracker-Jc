@@ -197,3 +197,11 @@ button:active, .linkbtn:active { filter:brightness(.94); }
 @keyframes fadein { from { opacity:0; } to { opacity:1; } }
 @keyframes pop { from { opacity:0; transform:translateY(24px) scale(.94); } to { opacity:1; transform:none; } }
 @keyframes stamp2 { from { opacity:0; transform:scale(2.4) rotate(-18deg); } to { opacity:1; transform:scale(1) rotate(-6deg); } }
+
+/* Desktop window (installed from Chrome or Edge): a wider reading column, roomier times column */
+@media (min-width: 900px) {
+  main { max-width:760px; padding-top:28px; }
+  #tabbar { max-width:640px; }
+  .slot .when { flex:0 0 9rem; }
+  h1 { font-size:2.6rem; }
+}

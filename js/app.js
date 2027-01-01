@@ -241,11 +241,11 @@
     // Private sync: set up once per device, then it runs by itself (see js/sync.js for how devices are merged safely)
     var sy = Sync.cfg(), sc = card([h('h2', { text: 'Sync between devices' })]);
     if (sy.connected) {
-      sc.appendChild(h('p', { text: 'Connected. Your data syncs by itself when the app opens, after changes, and when you come back to it.' }));
+      sc.appendChild(h('p', { text: 'Connected. Changes sync within a few seconds while the app is open, and when you come back to it.' }));
       sc.appendChild(h('p', { class: 'muted', text: sy.lastError ? 'Last try failed: ' + sy.lastError + '. It will retry.' : 'Last synced ' + new Date(sy.lastSync).toLocaleString() + '.' }));
       if (sy.lastConflicts && sy.lastConflicts.length) sc.appendChild(h('p', { class: 'hint', text: 'Two devices edited the same thing (' + sy.lastConflicts.length + '). The newer edit was kept; nothing else was lost.' }));
       sc.appendChild(h('div', { class: 'row' }, [
-        h('button', { class: 'primary grow', text: 'Sync now', onclick: function () { toast('Syncing...'); Sync.run().then(function (r) { toast(r.changed ? 'Synced. Updated from your other device.' : 'Synced.'); renderTab(); }).catch(function (e) { toast(e.message); renderTab(); }); } }),
+        h('button', { class: 'primary grow', text: 'Sync now', onclick: function () { toast('Syncing...'); Sync.run({ manual: true }).then(function (r) { toast(r.changed ? 'Synced. Updated from your other device.' : 'Synced.'); renderTab(); }).catch(function (e) { toast(e.message); renderTab(); }); } }),
         h('button', { class: 'small danger', text: 'Disconnect', onclick: function () { if (confirm('Stop syncing on this device? Your data here stays. You can reconnect later.')) { Sync.disconnect(); renderTab(); } } })]));
       sc.appendChild(h('p', { class: 'muted', text: 'Stored encrypted in your private repo. The passphrase and token are saved on this device so you never retype them. One exception: phone times sent by your iPhone shortcut sit in that private repo unencrypted.' }));
     } else {

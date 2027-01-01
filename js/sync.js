@@ -41,11 +41,12 @@
   }
 
   // ---- GitHub contents API ----
-  function api(method, body) {
+  var lastEtag = null;    // ETag of the remote file as of our last full read; lets polling use cheap "not modified" answers
+  function api(method, body, etag) {
     var c = cfg();
     return fetch('https://api.github.com/repos/' + c.repo + '/contents/' + FILE, {
       method: method, cache: 'no-store',
-      headers: { 'Authorization': 'Bearer ' + c.token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
+      headers: Object.assign({ 'Authorization': 'Bearer ' + c.token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' }, etag ? { 'If-None-Match': etag } : {}),
       body: body ? JSON.stringify(body) : undefined
     });
   }
@@ -90,22 +91,36 @@
     return ctx.localNewer ? l : r;
   }
   function strip(o) { var c = JSON.parse(JSON.stringify(o)); delete c.updatedAt; return c; }
+  // For "did anything change?" checks only: screens create blank day records just by being viewed; those are not edits.
+  function emptyDay(d) {
+    var w = d.workout;
+    return !(d.things && d.things.length) && !Object.keys(d.habits || {}).length && !d.goodMoment && !d.wake && !d.bed && !d.recap && !d.jpMinutes &&
+      !Object.keys(d.picks || {}).length && !Object.keys(d.miss || {}).length && !d.imported && (!w || (!w.done && !w.feel && !Object.keys(w.ex || {}).length));
+  }
+  function cmp(o) { var c = strip(o); Object.keys(c.days || {}).forEach(function (k) { if (emptyDay(c.days[k])) delete c.days[k]; }); return c; }
 
   // ---- sync engine ----
   var running = false, again = false, timer = null, listeners = [];
   function notify(changed) { listeners.forEach(function (f) { try { f(changed); } catch (e) {} }); }
 
   function once(opts, attempt) {
-    var c = cfg(), sha = null, remote = null;
-    return api('GET').then(function (r) {
+    var c = cfg(), sha = null, remote = null, quick = false, etagNow = null;
+    // Polling shortcut: if nothing changed here since the last sync, ask GitHub "has it changed?" (a 304 is nearly free).
+    var baseNow; try { baseNow = JSON.parse(localStorage.getItem(BASE_KEY)); } catch (e) { baseNow = null; }
+    var tryQuick = !opts.connecting && lastEtag && baseNow && eq(cmp(Store.state), cmp(baseNow));
+    return api('GET', null, tryQuick ? lastEtag : null).then(function (r) {
+      if (r.status === 304) { quick = true; return null; }
       if (r.status === 404) return null;
       if (!r.ok) throw httpError(r, 'Reading');
+      etagNow = r.headers.get('etag');
       return r.json();
     }).then(function (j) {
+      if (quick) return null;
       if (!j) return null;
       sha = j.sha;
       return decrypt(atob(j.content.replace(/\n/g, '')), c.pass).then(function (t) { remote = JSON.parse(t); });
     }).then(function () {
+      if (quick) return { merged: null, changed: false, conflicts: [], quick: true };
       if (remote === null && opts.connecting && opts.confirm !== c.pass) { var e = new Error('NEW_REPO'); e.code = 'NEW_REPO'; throw e; }
       // Everything below until replaceState is synchronous, so edits made while we waited on the network are included.
       var local = JSON.parse(JSON.stringify(Store.state)), changed = false, conflicts = [];
@@ -117,21 +132,22 @@
         var ctx = { conflicts: conflicts, localNewer: (local.updatedAt || '') >= (remote.updatedAt || '') };
         merged = merge('', strip(base), strip(local), strip(Store.normalize(remote)), ctx);
         merged.updatedAt = new Date().toISOString();
-        if (!eq(strip(merged), strip(local))) { Store.replaceState(merged); changed = true; }
+        if (!eq(cmp(merged), cmp(local))) { Store.replaceState(merged); changed = true; }
       }
-      var needPush = remote === null || !eq(strip(merged), strip(Store.normalize(remote)));
-      if (!needPush) return { merged: merged, changed: changed, conflicts: conflicts };
+      var needPush = remote === null || !eq(cmp(merged), cmp(Store.normalize(remote)));
+      if (!needPush) { lastEtag = etagNow; return { merged: merged, changed: changed, conflicts: conflicts }; }
       return encrypt(JSON.stringify(merged), c.pass).then(function (text) {
         var body = { message: 'sync', content: btoa(text) }; if (sha) body.sha = sha;
         return api('PUT', body);
       }).then(function (r) {
         if ((r.status === 409 || r.status === 422) && attempt < 3) return { retry: true };   // the other device wrote in between: merge again
         if (!r.ok) throw httpError(r, 'Saving');
+        lastEtag = null;   // our own write changed it: do a full read next time
         return { merged: merged, changed: changed, conflicts: conflicts };
       });
     }).then(function (res) {
       if (res.retry) return once(opts, attempt + 1);
-      localStorage.setItem(BASE_KEY, JSON.stringify(res.merged));
+      if (!res.quick) localStorage.setItem(BASE_KEY, JSON.stringify(res.merged));
       return res;
     });
   }
@@ -143,10 +159,11 @@
     if (!c.repo || !c.token || !c.pass) return Promise.reject(new Error('Not set up on this device'));
     if (running) { again = true; return Promise.resolve({ changed: false, skipped: true }); }
     running = true;
+    var hadError = !!c.lastError;
     return once(opts, 0).then(function (res) {
       running = false;
-      patchCfg({ connected: true, lastSync: new Date().toISOString(), lastError: '', lastConflicts: res.conflicts.length ? res.conflicts.slice(0, 6) : [] });
-      notify(res.changed);
+      patchCfg({ connected: true, lastSync: new Date().toISOString(), lastError: '', lastConflicts: res.quick ? (cfg().lastConflicts || []) : (res.conflicts.length ? res.conflicts.slice(0, 6) : []) });
+      if (res.changed || hadError || opts.connecting || opts.manual) notify(res.changed);
       if (again) { again = false; schedule(1500); }
       return res;
     }).catch(function (e) {
@@ -155,7 +172,7 @@
       notify(false); throw e;
     });
   }
-  function schedule(ms) { clearTimeout(timer); timer = setTimeout(function () { if (cfg().connected) run().catch(function () {}); }, ms == null ? 8000 : ms); }
+  function schedule(ms) { clearTimeout(timer); timer = setTimeout(function () { if (cfg().connected) run().catch(function () {}); }, ms == null ? 2000 : ms); }
 
   function connect(repo, token, pass, repeat) {
     setCfg({ repo: repo.trim(), token: token.trim(), pass: pass, connected: false });
@@ -168,7 +185,8 @@
     Store.afterSave = function () { if (cfg().connected) schedule(); };
     document.addEventListener('visibilitychange', function () { if (!document.hidden && cfg().connected) run().catch(function () {}); });
     window.addEventListener('online', function () { if (cfg().connected) run().catch(function () {}); });
-    setInterval(function () { if (!document.hidden && cfg().connected) run().catch(function () {}); }, 5 * 60000);
+    // Live feel: while the app is open, check every 10 seconds (cheap "not modified" answers) so the other device's changes show up within seconds.
+    setInterval(function () { if (!document.hidden && cfg().connected && navigator.onLine !== false) run().catch(function () {}); }, 10000);
     if (cfg().connected) run().catch(function () {});
   }
 
