@@ -50,158 +50,168 @@
     ['Sick or hurt', 'Rest counts. Use a free pass and get well.']
   ];
 
-  // ---------- TODAY ----------
+  // ---------- TODAY: a glanceable dashboard. Summary first, details open on demand ----------
+  function cf(t) { if (!t) return ''; var p = t.split(':'), hr = +p[0], m = p[1]; return (hr % 12 || 12) + (m === '00' ? '' : ':' + m) + (hr < 12 ? 'a' : 'p'); }
+  function dfmt(k) { var x = St.parseKey(k); return x.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
+  var dOpen = {};   // which "more" sections are open; survives re-renders
+  function disc(id, summary, nodes, openDefault) {
+    var det = h('details', { class: 'more' }, [h('summary', {}, [summary])].concat(nodes));
+    if (dOpen[id] === undefined ? openDefault : dOpen[id]) det.open = true;
+    det.addEventListener('toggle', function () { dOpen[id] = det.open; });
+    return det;
+  }
+  function seasonInfo() {
+    var now = new Date(), s = state.season, a = s.start && St.parseKey(s.start), b = s.end && St.parseKey(s.end), has = a && b && b > a, prep = has && now < a;
+    var pct = has && !prep ? Math.max(0, Math.min(1, (now - a) / (b - a))) : 0;
+    return { pct: pct, text: !has ? 'No season set' : prep ? Math.ceil((a - now) / 86400000) + ' days to start' : 'Day ' + Math.max(1, Math.ceil((now - a) / 86400000) + 1) + ' of ' + Math.round((b - a) / 86400000) };
+  }
+  function miniRing(pct) {
+    var C = 2 * Math.PI * 40, svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('class', 'mini-ring');
+    [['track', 0], ['arc', C * (1 - pct)]].forEach(function (x) {
+      var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); c.setAttribute('class', x[0]); c.setAttribute('cx', 50); c.setAttribute('cy', 50); c.setAttribute('r', 40);
+      c.setAttribute('fill', 'none'); c.setAttribute('stroke-width', 13); c.setAttribute('stroke-linecap', 'round'); c.setAttribute('stroke-dasharray', C); c.setAttribute('stroke-dashoffset', x[1]); svg.appendChild(c); });
+    return svg;
+  }
+
   function renderToday() {
-    var today = St.dateKey(), d = St.day(today), out = [], t = new Date(), dw = t.getDay();
-    out.push(todayHero());
+    var today = St.dateKey(), d = St.day(today), t = new Date(), dw = t.getDay(), nowM = t.getHours() * 60 + t.getMinutes();
+    var dash = h('div', { class: 'dash' }), si = seasonInfo();
+    var classDay = Adapt.classDay(state, today);
 
-    // Welcome back after a gap: past best moments, no interrogation.
+    // --- header: date, goal, season, weather ---
+    var plc = Adapt.placeFor(state, today).place, wxc = Adapt.wxFor(state, plc), w = wxc ? Adapt.at(wxc, today, '12:00') : null;
+    var wxText = w ? (plc === 'school' ? 'School' : 'Home') + ' · feels ' + Math.round(w.feels) + '°F' + (Adapt.kind(w.code) ? ', ' + Adapt.kind(w.code) : '') : null;
+    dash.appendChild(h('header', { class: 'dhead' }, [
+      h('div', { class: 'dtitle' }, [h('h1', { text: t.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) }),
+        state.goal.title ? h('p', { class: 'dgoal', text: state.goal.title }) : null]),
+      h('div', { class: 'dchips' }, [
+        h('span', { class: 'chip-s', title: 'Season progress' }, [miniRing(si.pct), document.createTextNode(si.text)]),
+        h('button', { class: 'chip-s btn', title: 'Weather and place', text: wxText || 'Add town for weather', onclick: function () { dOpen.where = true; renderTab(); var e = document.getElementById('where'); if (e) e.scrollIntoView({ block: 'center' }); } })])
+    ].filter(Boolean)));
+
+    // --- alerts (only when needed, slim) ---
+    var alerts = [];
     var gap = L.daysSinceActivity(state);
-    if (gap >= 3 && Object.keys(state.days).some(function (k) { return L.daysSinceActivity && state.days[k].goodMoment; })) {
-      var best = Object.keys(state.days).sort().reverse().filter(function (k) { return state.days[k].goodMoment; }).slice(0, 3);
-      out.push(card([h('h2', { text: 'Welcome back' }), h('p', { text: 'No reset, no lecture. The weeks you built still count. Some good moments so far:' })]
-        .concat(best.map(function (k) { return h('p', { class: 'muted', text: k + ': ' + state.days[k].goodMoment }); }))
-        .concat([h('p', { text: 'Pick the smallest version today and start there.' })]), 'soft'));
+    if (gap >= 3) {
+      var best = Object.keys(state.days).sort().reverse().filter(function (k) { return state.days[k].goodMoment; }).slice(0, 2);
+      if (best.length) alerts.push(h('div', { class: 'alert soft' }, [h('strong', { text: 'Welcome back. ' }), document.createTextNode('No reset, no lecture. Good moments so far: ' + best.map(function (k) { return state.days[k].goodMoment; }).join(' / ') + ' Pick the smallest version today.')]));
     }
-
-    if (state.goal.title) out.push(card([h('p', { class: 'eyebrow', text: 'Main goal' }), h('h2', { text: state.goal.title })], 'goal-banner'));
-
-    // Missed yesterday: ask what got in the way, answer honestly, offer the small step.
     var yk = St.dateKey(St.addDays(t, -1)), yd = St.day(yk);
-    state.habits.filter(function (x) { return L.habitMissedYesterday(state, x); }).forEach(function (hb) {
-      var c = card([h('h2', { text: (hb.name || 'A habit') + ' slipped yesterday' })], 'warn');
+    var slipped = state.habits.filter(function (x) { return L.habitMissedYesterday(state, x); });
+    if (slipped.length) {
       yd.miss = yd.miss || {};
-      var reason = yd.miss[hb.id];
-      if (!reason) {
-        c.appendChild(h('p', { text: 'What got in the way? Pick the closest.' }));
-        MISS.forEach(function (m) { c.appendChild(h('button', { class: 'chip', text: m[0], onclick: function () { yd.miss[hb.id] = m[0]; persist(); renderTab(); } })); });
-      } else {
-        var m = MISS.filter(function (x) { return x[0] === reason; })[0];
-        c.appendChild(h('p', { text: m ? m[1] : 'Noted.' }));
-        c.appendChild(h('p', { class: 'muted', text: 'Smaller step for today: ' + (hb.badDay || 'the bad-day version') + '. It counts fully.' }));
+      var c = h('div', { class: 'alert' }, [h('strong', { text: slipped.map(function (x) { return (x.name || 'A habit').replace(/,.*$/, ''); }).join(', ') + ' slipped yesterday. ' })]);
+      var open1 = slipped.filter(function (x) { return !yd.miss[x.id]; })[0];
+      slipped.filter(function (x) { return yd.miss[x.id]; }).forEach(function (hb) {
+        var m = MISS.filter(function (x) { return x[0] === yd.miss[hb.id]; })[0];
+        c.appendChild(document.createTextNode((m ? m[1] : 'Noted.') + ' Smaller step today: ' + (hb.badDay || 'the bad-day version') + ', it counts fully. '));
+      });
+      if (open1) {
+        c.appendChild(document.createTextNode(slipped.length > 1 ? 'What got in the way with ' + (open1.name || 'the first one').replace(/,.*$/, '') + '?' : 'What got in the way?'));
+        var wrap = h('div'); MISS.forEach(function (m) { wrap.appendChild(h('button', { class: 'chip', text: m[0], onclick: function () { yd.miss[open1.id] = m[0]; persist(); renderTab(); } })); }); c.appendChild(wrap);
       }
-      out.push(c);
-    });
-
-    // Today's schedule (classes, study blocks, training, Japanese), with the sleep target.
-    var items = state.schedule.filter(function (s) { return +s.dow === dw && (s.type !== 'class' || Adapt.classDay(state, today)); }).sort(function (a, b) { return (a.start || '') < (b.start || '') ? -1 : 1; });
-    var tgt = L.sleepTarget(state, today);
-    var sc = card([h('h2', { text: 'Your day' })]);
-    if (tgt) sc.appendChild(h('p', { class: 'muted', text: 'Wake ' + L.fmt(tgt.wake) + ', in bed by ' + L.fmt(tgt.bed) + '.' }));
-    if (!items.length) sc.appendChild(h('p', { class: 'placeholder', text: 'Nothing scheduled.' }));
-    items.forEach(function (s) {
-      sc.appendChild(h('div', { class: 'slot slot-' + (s.type || 'other') }, [
-        h('span', { class: 'when', text: L.fmt(s.start) + (s.end ? ' to ' + L.fmt(s.end) : '') }), h('span', { text: s.label })]));
-    });
-    out.push(sc);
-
-    // Place, weather and ideas that fit today (swaps outdoor for indoor when the weather says so)
-    var plc = Adapt.placeFor(state, today).place, beforeWx = Adapt.wxFor(state, plc);
-    out.push(Adapt.card(state, today, renderTab));
-    Adapt.loadWeather(state, plc, function (c) { if (c && currentTab === 'today' && (!beforeWx || c.at !== beforeWx.at)) renderTab(); });
-    var idea = Adapt.ideas(state, today, renderTab); if (idea) out.push(idea);
-
-    // Training for today
-    var ses = L.sessionFor(state, today), wdone = L.workoutDone(state, today), wk = state.training.weeklyTarget;
-    if (ses.exercises.length) {
-      var tc = card([h('h2', { text: ses.kind === 'backup' ? 'Backup training day' : 'Training day' }),
-        h('p', { class: 'muted', text: L.sessionsThisWeek(state) + ' of ' + wk + ' sessions this week. ' + (ses.kind === 'backup' ? 'Counts fully if you missed one.' : '') })]);
-      tc.appendChild(h('button', { class: wdone ? '' : 'primary', text: wdone ? 'Done today. Review it' : 'Open today\'s workout', onclick: function () { go('train'); } }));
-      out.push(tc);
+      alerts.push(c);
     }
+    alerts.forEach(function (a) { a.classList.add('span2'); dash.appendChild(a); });
 
-    // 1 to 3 things, with suggestions from dated tasks
-    var things = h('div');
+    // --- left: the day as one timeline (classes, study, training, Japanese, reminders, sleep) ---
+    var tgt = L.sleepTarget(state, today), ses = L.sessionFor(state, today), wdone = L.workoutDone(state, today);
+    var rows = state.schedule.filter(function (s) { return +s.dow === dw && (s.type !== 'class' || classDay) && (s.type !== 'study' || classDay); })
+      .map(function (s) { return { start: s.start, end: s.end, label: s.label, type: s.type || 'other' }; });
+    L.remindersForDay(state, today).filter(function (r) { return !r.muted; }).forEach(function (r) {
+      var hit = rows.filter(function (x) { return !x.rem && x.type !== 'rem' && Math.abs(L.mins(x.start) - L.mins(r.time)) <= 10; })[0];
+      if (hit) hit.rem = r; else rows.push({ start: r.time, label: r.label, type: 'rem', rem: r });
+    });
+    if (tgt) { rows.push({ start: tgt.wake, label: 'Wake up', type: 'sleep', fixed: 'first' }); rows.push({ start: tgt.bed, label: 'In bed by', type: 'sleep', fixed: 'last' }); }
+    rows.sort(function (a, b) { var ka = a.fixed === 'last' ? 9999 : (a.fixed === 'first' ? -1 : L.mins(a.start)), kb = b.fixed === 'last' ? 9999 : (b.fixed === 'first' ? -1 : L.mins(b.start)); return ka - kb; });
+    var nextMarked = false, hasTrainRow = rows.some(function (x) { return x.type === 'train'; });
+    var tl = h('div', { class: 'tl' });
+    rows.forEach(function (x) {
+      var s = L.mins(x.start), e = x.end ? L.mins(x.end) : s + 30, cls = 'tl-row tl-' + x.type;
+      if (x.fixed !== 'last' && e <= nowM) cls += ' past'; else if (x.fixed !== 'last' && s <= nowM) cls += ' now'; else if (!nextMarked && x.fixed !== 'last') { cls += ' next'; nextMarked = true; }
+      var kids = [h('span', { class: 'tl-time', text: cf(x.start) + (x.end ? '\u2013' + cf(x.end) : '') }), h('span', { class: 'tl-label', text: x.label })];
+      if (x.rem) kids.push(h('span', { class: 'bell', title: 'Reminder: ' + x.rem.label, 'aria-label': 'Reminder at ' + cf(x.rem.time), text: '\uD83D\uDD14' }));
+      if (x.type === 'train' && ses.exercises.length) kids.push(h('button', { class: 'small tl-act' + (wdone ? '' : ' primary'), text: wdone ? 'Done \u2713' : 'Open', onclick: function () { go('train'); } }));
+      tl.appendChild(h('div', { class: cls }, kids));
+    });
+    if (!hasTrainRow && ses.exercises.length) tl.appendChild(h('div', { class: 'tl-row tl-train' }, [h('span', { class: 'tl-time', text: ses.kind === 'backup' ? 'Backup day' : 'Training' }), h('span', { class: 'tl-label', text: L.sessionsThisWeek(state) + ' of ' + state.training.weeklyTarget + ' this week' }),
+      h('button', { class: 'small tl-act' + (wdone ? '' : ' primary'), text: wdone ? 'Done \u2713' : 'Open', onclick: function () { go('train'); } })]));
+    if (!rows.length) tl.appendChild(h('p', { class: 'placeholder', text: 'Nothing scheduled.' }));
+    var dayHead = h('div', { class: 'phead' }, [h('h2', { text: 'Today' }), h('span', { class: 'muted', text: ses.exercises.length ? L.sessionsThisWeek(state) + ' of ' + state.training.weeklyTarget + ' workouts this week' : '' })]);
+    dash.appendChild(h('section', { class: 'panel' }, [dayHead, tl]));
+
+    // --- right: check-in (habits, sleep, Japanese) and the 1 to 3 things ---
+    var ck = h('section', { class: 'panel' }, [h('div', { class: 'phead' }, [h('h2', { text: 'Check-in' })])]);
+    if (!state.habits.length) ck.appendChild(h('p', { class: 'placeholder', text: 'No habits yet. Add up to 3 on the Plan tab.' }));
+    var notStarted = [];
+    state.habits.forEach(function (hb) {
+      if (hb.createdAt && hb.createdAt > today) { notStarted.push((hb.name || 'A habit').replace(/,.*$/, '') + ' (' + dfmt(hb.createdAt) + ')'); return; }
+      var cur = d.habits[hb.id], target = hb.weeklyTarget || 5, count = L.habitWeekCount(state, hb), usedPass = L.passUsed(state, hb) && cur !== 'pass';
+      function mark(v) { if (d.habits[hb.id] === v) delete d.habits[hb.id]; else d.habits[hb.id] = v; persist(); renderTab(); }
+      var pips = h('span', { class: 'pips' }); for (var i = 0; i < target; i++) pips.appendChild(h('i', { class: i < count ? 'on' : '' }));
+      ck.appendChild(h('div', { class: 'ck-row' }, [
+        h('div', { class: 'ck-main' }, [h('span', { class: 'ck-name', text: hb.name || '(unnamed habit)' }),
+          h('div', { class: 'ck-sub' }, [pips, h('span', { text: count + '/' + target }), cur || !hb.badDay ? null : h('span', { class: 'ck-hint', title: hb.badDay, text: 'Bad day: ' + hb.badDay })].filter(Boolean))]),
+        h('div', { class: 'seg3' }, [
+          h('button', { class: 'small' + (cur === 'normal' ? ' on' : ''), title: hb.normal || '', text: 'Done', onclick: function () { mark('normal'); } }),
+          h('button', { class: 'small' + (cur === 'badDay' ? ' on' : ''), title: hb.badDay || '', text: 'Bad day', onclick: function () { mark('badDay'); } }),
+          h('button', { class: 'small' + (cur === 'pass' ? ' on' : ''), title: usedPass ? 'Free pass already used this week' : 'This week\'s free pass', text: 'Pass', disabled: usedPass, onclick: function () { mark('pass'); } })])
+      ]));
+    });
+    if (notStarted.length) ck.appendChild(h('div', { class: 'ck-row dim' }, [h('span', { class: 'muted', text: 'Habits starting soon: ' + notStarted.join(', ') })]));
+    // Sleep
+    var firstPlan = state.sleepPlan.map(function (x) { return x.from; }).filter(Boolean).sort()[0];
+    ck.appendChild(h('div', { class: 'ck-row' }, [
+      h('div', { class: 'ck-main' }, [h('span', { class: 'ck-name', text: 'Sleep' }), h('div', { class: 'ck-sub' }, [h('span', { text: tgt ? 'target ' + cf(tgt.wake) + ' up, ' + cf(tgt.bed) + ' bed' : (firstPlan ? 'plan starts ' + dfmt(firstPlan) : 'no plan yet') })])]),
+      h('div', { class: 'times' }, [h('label', {}, [document.createTextNode('Woke'), timeIn(d, 'wake')]), h('label', {}, [document.createTextNode('In bed'), timeIn(d, 'bed')])])]));
+    // Japanese
+    var jrow = h('div', { class: 'seg3' });
+    [10, 20, 30].forEach(function (n) { jrow.appendChild(h('button', { class: 'small', text: '+' + n, title: 'Add ' + n + ' minutes', onclick: function () { d.jpMinutes = (d.jpMinutes || 0) + n; persist(); renderTab(); } })); });
+    jrow.appendChild(h('button', { class: 'small danger', text: '\u21BA', title: 'Reset minutes', 'aria-label': 'Reset Japanese minutes', onclick: function () { var was = d.jpMinutes || 0; d.jpMinutes = 0; persist(); renderTab(); if (was) Polish.undoToast('Japanese minutes reset', function () { d.jpMinutes = was; persist(); renderTab(); }); } }));
+    ck.appendChild(h('div', { class: 'ck-row' }, [
+      h('div', { class: 'ck-main' }, [h('span', { class: 'ck-name', text: 'Japanese' }), h('div', { class: 'ck-sub' }, [h('span', { text: (d.jpMinutes || 0) + ' min' + (state.japanese.currentLesson ? ' \u00B7 lesson ' + state.japanese.currentLesson : '') }),
+        HUB() ? h('a', { class: 'hub', href: HUB(), target: '_blank', rel: 'noopener', text: 'Hub \u2197' }) : null].filter(Boolean))]), jrow]));
+
+    // Things
+    var things = h('div', { class: 'things' });
     d.things.forEach(function (th) {
       var cb = h('input', { type: 'checkbox' }); cb.checked = !!th.done;
       cb.addEventListener('change', function () { th.done = cb.checked; if (th.taskId) { var tk = state.tasks.filter(function (x) { return x.id === th.taskId; })[0]; if (tk) tk.done = th.done; } persist(); renderTab(); });
-      var del = h('button', { class: 'small danger', 'aria-label': 'Remove', text: 'Remove', onclick: function () {
+      var del = h('button', { class: 'small danger x', 'aria-label': 'Remove', title: 'Remove', text: '\u00D7', onclick: function () {
         var at = d.things.indexOf(th); d.things.splice(at, 1); persist(); renderTab();
         Polish.undoToast('Removed "' + th.text + '"', function () { d.things.splice(Math.min(at, d.things.length), 0, th); persist(); renderTab(); }); } });
-      things.appendChild(h('div', { class: 'row' }, [
-        h('label', { class: 'check grow', style: 'margin:0;color:inherit;font-size:inherit' }, [cb, h('span', { class: th.done ? 'done-text' : '', text: th.text })]), del]));
+      things.appendChild(h('div', { class: 'row thing' }, [h('label', { class: 'check grow' }, [cb, h('span', { class: th.done ? 'done-text' : '', text: th.text })]), del]));
     });
-    var thingsCard = card([h('h2', { text: 'Your 1 to 3 things' }), things]);
+    var thingsPanel = h('section', { class: 'panel' }, [h('div', { class: 'phead' }, [h('h2', { text: 'Your 1 to 3 things' }), h('span', { class: 'muted', text: d.things.length ? d.things.filter(function (x) { return x.done; }).length + ' of ' + d.things.length + ' done' : '' })]), things]);
     if (d.things.length < S.MAX_DAY_THINGS) {
       var picked = d.things.map(function (x) { return x.taskId; });
-      var due = state.tasks.filter(function (x) { return !x.done && picked.indexOf(x.id) < 0; })
-        .sort(function (a, b) { return (a.date || '9999') < (b.date || '9999') ? -1 : 1; }).slice(0, 3);
-      if (due.length) thingsCard.appendChild(h('p', { class: 'muted', text: 'Coming up (tap to make it one of today\'s things):' }));
-      due.forEach(function (tk) {
-        thingsCard.appendChild(h('button', { class: 'chip', text: (tk.date ? tk.date.slice(5) + ' ' : '') + tk.text, onclick: function () {
-          d.things.push({ id: St.uid(), text: tk.text, done: false, taskId: tk.id }); persist(); renderTab(); } }));
-      });
+      var due = state.tasks.filter(function (x) { return !x.done && picked.indexOf(x.id) < 0; }).sort(function (a, b) { return (a.date || '9999') < (b.date || '9999') ? -1 : 1; }).slice(0, 3);
       var inp = h('input', { type: 'text', placeholder: d.things.length ? 'Another thing (optional)' : 'What matters today?' });
       var add = function () { var v = inp.value.trim(); if (!v) return; d.things.push({ id: St.uid(), text: v, done: false }); persist(); renderTab(); };
       inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') add(); });
-      thingsCard.appendChild(h('div', { class: 'row', style: 'margin-top:8px' }, [inp, h('button', { class: 'primary', text: 'Add', onclick: add })]));
-    } else {
-      thingsCard.appendChild(h('p', { class: 'muted', text: 'Three is plenty. Finish these first.' }));
-    }
-    out.push(thingsCard);
+      thingsPanel.appendChild(h('div', { class: 'row add-row' }, [inp, h('button', { class: 'small primary', text: 'Add', onclick: add })]));
+      if (due.length) thingsPanel.appendChild(disc('coming', 'Coming up (' + due.length + ')', due.map(function (tk) {
+        return h('button', { class: 'chip', text: (tk.date ? dfmt(tk.date) + ' \u00B7 ' : '') + tk.text, onclick: function () { d.things.push({ id: St.uid(), text: tk.text, done: false, taskId: tk.id }); persist(); renderTab(); } }); }), false));
+    } else thingsPanel.appendChild(h('p', { class: 'muted', style: 'margin:6px 0 0', text: 'Three is plenty. Finish these first.' }));
+    dash.appendChild(h('div', { class: 'stack' }, [ck, thingsPanel]));
 
-    // Habit check-in: normal, bad-day (counts fully) or a free pass (one per habit per week)
-    var hc = card([h('h2', { text: 'Habit check-in' })]);
-    if (!state.habits.length) hc.appendChild(h('p', { class: 'placeholder', text: 'No habits yet. Add up to 3 on the Plan tab.' }));
-    state.habits.forEach(function (hb) {
-      if (hb.createdAt && hb.createdAt > today) { hc.appendChild(h('p', { class: 'muted', text: (hb.name || 'A habit') + ' starts ' + hb.createdAt.slice(5) + '.' })); return; }
-      var cur = d.habits[hb.id], target = hb.weeklyTarget || 5, count = L.habitWeekCount(state, hb), usedPass = L.passUsed(state, hb) && cur !== 'pass';
-      function mark(v) { if (d.habits[hb.id] === v) delete d.habits[hb.id]; else d.habits[hb.id] = v; persist(); renderTab(); }
-      var pips = h('div', { class: 'pips' }); for (var i = 0; i < target; i++) pips.appendChild(h('i', { class: i < count ? 'on' : '' }));
-      hc.appendChild(h('div', { class: 'habit' }, [
-        h('div', { class: 'between' }, [h('strong', { text: hb.name || '(unnamed habit)' }), h('span', { class: 'muted', text: count + ' of ' + target + ' this week' })]), pips,
-        h('div', { class: 'habit-btns' }, [
-          h('button', { class: cur === 'normal' ? 'on' : '', text: 'Normal: ' + (hb.normal || '...'), onclick: function () { mark('normal'); } }),
-          h('button', { class: cur === 'badDay' ? 'on' : '', text: 'Bad day: ' + (hb.badDay || '...'), onclick: function () { mark('badDay'); } })]),
-        h('button', { class: 'small ghost' + (cur === 'pass' ? ' on' : ''), text: cur === 'pass' ? 'Free pass used today' : (usedPass ? 'Free pass already used this week' : 'Use this week\'s free pass'),
-          disabled: usedPass, onclick: function () { mark('pass'); } }),
-        hb.likelySlip ? h('p', { class: 'muted', text: 'Likely slip: ' + hb.likelySlip }) : null
-      ]));
-    });
-    out.push(hc);
-
-    // Sleep (quick log) and Japanese minutes
-    var sl = card([h('h2', { text: 'Sleep' })]);
-    sl.appendChild(h('p', { class: 'muted', text: tgt ? 'Target today: wake ' + L.fmt(tgt.wake) + ', in bed by ' + L.fmt(tgt.bed) + '.' : 'Set a sleep plan on the Plan tab.' }));
-    sl.appendChild(h('div', { class: 'row' }, [
-      h('div', { class: 'grow' }, [h('label', { text: 'Woke at' }), timeIn(d, 'wake', tgt && tgt.wake)]),
-      h('div', { class: 'grow' }, [h('label', { text: 'In bed last night' }), timeIn(d, 'bed', tgt && tgt.bed)])]));
-    out.push(sl);
-
-    var jp = card([h('h2', { text: 'Japanese' })]);
-    jp.appendChild(h('p', { class: 'muted', text: (d.jpMinutes || 0) + ' minutes today. Lesson ' + (state.japanese.currentLesson || '-') + ' in progress.' }));
-    var jrow = h('div', { class: 'row' });
-    [10, 20, 30].forEach(function (n) {
-      jrow.appendChild(h('button', { class: 'grow small', text: '+' + n + ' min', onclick: function () { d.jpMinutes = (d.jpMinutes || 0) + n; persist(); renderTab(); } }));
-    });
-    jrow.appendChild(h('button', { class: 'small danger', text: 'Reset', onclick: function () { var was = d.jpMinutes || 0; d.jpMinutes = 0; persist(); renderTab(); if (was) Polish.undoToast('Japanese minutes reset', function () { d.jpMinutes = was; persist(); renderTab(); }); } }));
-    jp.appendChild(jrow);
-    if (HUB()) jp.appendChild(h('a', { class: 'linkbtn', href: HUB(), target: '_blank', rel: 'noopener', text: 'Open my Japanese hub' }));
-    out.push(jp);
-
-    // Reminders planned for today
-    var rems = L.remindersForDay(state, today);
-    if (rems.length) {
-      var rc = card([h('h2', { text: 'Reminders today' }), h('p', { class: 'muted', text: 'At most ' + (state.reminderRules.max || 3) + ' a day, quiet in class and late.' })]);
-      rems.forEach(function (r) { rc.appendChild(h('div', { class: 'slot' }, [h('span', { class: 'when', text: L.fmt(r.time) }), h('span', { text: r.label + (r.muted ? ' (muted: ' + r.muted + ')' : '') })])); });
-      out.push(rc);
-    }
-
-    // Evening: quick recap (first week only), one good moment
+    // --- more, one line each, closed until you want them ---
+    var more = h('div', { class: 'span2 mores' });
+    Adapt.loadWeather(state, plc, function (c) { if (c && currentTab === 'today' && (!wxc || c.at !== wxc.at)) renderTab(); });
+    var ideaCard = Adapt.ideas(state, today, renderTab);
+    if (ideaCard) { var ideaNodes = Array.prototype.slice.call(ideaCard.childNodes).filter(function (n) { return n.tagName !== 'H2'; }); more.appendChild(disc('ideas', 'Ideas that fit today', ideaNodes, false)); }
+    var whereNodes = Array.prototype.slice.call(Adapt.card(state, today, renderTab).childNodes).filter(function (n) { return n.tagName !== 'H2'; });
+    var wd = disc('where', wxText ? 'Weather and place: ' + wxText : 'Weather and place: add a town', whereNodes, false); wd.id = 'where'; more.appendChild(wd);
     var firstWeek = St.parseKey(state.settings.startedOn || today), inWeek1 = (t - firstWeek) / 86400000 < 7;
-    var ev = card([h('h2', { text: 'Evening' })]);
-    if (inWeek1) {
-      ev.appendChild(h('label', { text: 'Quick recap: where did your time really go today?' }));
-      var rt = h('textarea', { placeholder: 'A line or two. This week is just to see the real pattern.' }); rt.value = d.recap || '';
-      rt.addEventListener('input', function () { d.recap = rt.value; persist(); }); ev.appendChild(rt);
-    }
-    ev.appendChild(h('label', { text: 'One good moment from today' }));
-    var ta = h('textarea', { placeholder: 'A small moment is fine.' }); ta.value = d.goodMoment || '';
-    ta.addEventListener('input', function () { d.goodMoment = ta.value; persist(); });
-    ev.appendChild(ta); out.push(ev);
-    return out;
+    var evNodes = [];
+    if (inWeek1) { evNodes.push(h('label', { text: 'Quick recap: where did your time really go today?' })); var rt = h('textarea', { placeholder: 'A line or two.' }); rt.value = d.recap || ''; rt.addEventListener('input', function () { d.recap = rt.value; persist(); }); evNodes.push(rt); }
+    evNodes.push(h('label', { text: 'One good moment from today' }));
+    var ta = h('textarea', { placeholder: 'A small moment is fine.' }); ta.value = d.goodMoment || ''; ta.addEventListener('input', function () { d.goodMoment = ta.value; persist(); }); evNodes.push(ta);
+    more.appendChild(disc('evening', 'Evening: one good moment' + (d.goodMoment ? ' \u2713' : ''), evNodes, t.getHours() >= 18 && !d.goodMoment));
+    dash.appendChild(more);
+    return [dash];
   }
-  function timeIn(d, key, ph) {
+  function timeIn(d, key) {
     var i = h('input', { type: 'time', value: d[key] || '' });
     i.addEventListener('change', function () { d[key] = i.value; persist(); });
     return i;
@@ -253,14 +263,15 @@
     } else {
       pc.appendChild(h('p', { class: 'muted', text: 'Needs a free Cloudflare Worker you set up once. Enter its address and your secret (make one here, then paste the same one into Cloudflare). On your second device the two values arrive by sync; just tap Turn on.' }));
       var urlIn = h('input', { type: 'text', value: ps.url || '', placeholder: 'https://goal-push.yourname.workers.dev', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', inputmode: 'url' });
-      var secIn = h('input', { type: 'text', value: ps.secret || '', placeholder: 'Secret', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' });
+      var secIn = h('input', { type: 'password', value: ps.secret || '', placeholder: 'Secret', autocomplete: 'new-password', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' });
       pc.appendChild(h('label', { text: 'Worker address' })); pc.appendChild(urlIn);
       pc.appendChild(h('label', { text: 'Secret' })); pc.appendChild(secIn);
       pc.appendChild(h('div', { class: 'row', style: 'margin-top:8px' }, [
-        h('button', { class: 'small', text: 'Make a secret', onclick: function () { secIn.value = Push.secret(); } }),
+        h('button', { class: 'small', text: 'Make a secret', onclick: function () { secIn.value = Push.secret(); secIn.type = 'text'; toast('Copy it now, then paste it into Cloudflare.'); } }),
+        h('button', { class: 'small', text: 'Show / hide', onclick: function () { secIn.type = secIn.type === 'password' ? 'text' : 'password'; } }),
         h('button', { class: 'small', text: 'Copy secret', onclick: function () { if (navigator.clipboard && secIn.value) navigator.clipboard.writeText(secIn.value).then(function () { toast('Copied'); }); } })]));
       pc.appendChild(h('button', { class: 'primary', style: 'margin-top:10px', text: 'Turn on', onclick: function () {
-        ps.url = urlIn.value.trim(); ps.secret = secIn.value.trim(); persist();
+        ps.url = Push.cleanUrl(urlIn.value); ps.secret = secIn.value.trim(); persist();
         Push.enable().then(function () { toast('On. Tap Send test now.'); renderTab(); }).catch(function (e) { toast(e.message); }); } }));
     }
     out.push(pc);

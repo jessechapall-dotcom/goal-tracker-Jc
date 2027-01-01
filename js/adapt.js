@@ -155,5 +155,5 @@
     });
     return any ? c : null;
   }
-  window.Adapt = { placeFor: placeFor, classDay: classDay, loadWeather: loadWeather, pick: pick, at: at, outdoorProblem: outdoorProblem, card: card, ideas: ideas, wxFor: wxFor };
+  window.Adapt = { kind: kindOfWeather, describe: describe, town: town, placeFor: placeFor, classDay: classDay, loadWeather: loadWeather, pick: pick, at: at, outdoorProblem: outdoorProblem, card: card, ideas: ideas, wxFor: wxFor };
 })();

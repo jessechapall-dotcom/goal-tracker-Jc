@@ -132,6 +132,7 @@
       .sort(function (a, b) { return (a.priority || 5) - (b.priority || 5); }).slice(0, r.max || 3);
     var out = list.map(function (x) {
       var t = mins(x.time), why = t < quietBefore ? 'before wake-up window' : (t >= quietAfter ? 'after quiet time' : (inClass(t) ? 'during class' : ''));
+      if (!why && /study/i.test(x.label || '') && window.Adapt && !Adapt.classDay(state, key)) why = 'no classes today';
       return { id: x.id, label: x.label, time: x.time, body: x.body || '', muted: why };
     });
     return out.sort(function (a, b) { return mins(a.time) - mins(b.time); });

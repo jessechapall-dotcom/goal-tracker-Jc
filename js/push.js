@@ -2,7 +2,11 @@
    Wording stays here: the times' labels/bodies go into a local cache that the service worker reads when a wake-up arrives. */
 var Push = (function () {
   var ID_KEY = 'goalTracker.pushId', HASH_KEY = 'goalTracker.pushHash', ON_KEY = 'goalTracker.pushOn', DAYS = 7;
-  function conf() { var s = Store.state.settings; return s.push && s.push.url && s.push.secret ? { url: s.push.url.replace(/\/+$/, ''), secret: s.push.secret } : null; }
+  function cleanUrl(u) {   // accepts "name.workers.dev", "http://..." or "https://.../path" and returns "https://host"
+    u = String(u || '').trim().replace(/^https?:\/\//i, '').replace(/[\/?#].*$/, '');
+    return u ? 'https://' + u : '';
+  }
+  function conf() { var s = Store.state.settings; return s.push && s.push.url && s.push.secret ? { url: cleanUrl(s.push.url), secret: s.push.secret.trim() } : null; }
   function deviceId() { var v = localStorage.getItem(ID_KEY); if (!v) { v = randomSecret(16); localStorage.setItem(ID_KEY, v); } return v; }
   function randomSecret(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }
   function supported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
@@ -10,7 +14,14 @@ var Push = (function () {
   function call(path, method, body) {
     var c = conf(); if (!c) return Promise.reject(new Error('Add the worker address and secret first.'));
     return fetch(c.url + path, { method: method, headers: { 'Authorization': 'Bearer ' + c.secret, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(r.status === 401 ? 'The secret does not match the one in Cloudflare.' : (j.error || 'Server said ' + r.status)); return j; }); });
+      .catch(function () { throw new Error('Could not reach ' + c.url + '. Check the address (it should end in .workers.dev) and your connection.'); })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) {
+        if (r.status === 401) throw new Error('The secret does not match the one saved in Cloudflare (APP_SECRET).');
+        if (r.status === 403) throw new Error('The worker refused this page. Open the app from your GitHub Pages address.');
+        if (r.status === 404 && path === '/key') throw new Error('The worker answered but has no /key. Re-paste the worker code in Cloudflare and Deploy.');
+        if (r.status >= 500) throw new Error('The worker failed (' + r.status + '). In Cloudflare, check the KV binding is named KV and the code is deployed.');
+        if (!r.ok) throw new Error(j.error || 'Server said ' + r.status);
+        return j; }); });
   }
   // The next DAYS days of reminders that are allowed (max per day, quiet hours and class time already applied by Logic)
   function upcoming() {
@@ -57,5 +68,5 @@ var Push = (function () {
   setInterval(function () { if (!document.hidden) refresh(); }, 60000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
   setTimeout(refresh, 4000);
-  return { supported: supported, enabled: enabled, enable: enable, disable: disable, test: test, refresh: refresh, conf: conf, secret: function () { return randomSecret(24); } };
+  return { supported: supported, enabled: enabled, enable: enable, disable: disable, test: test, refresh: refresh, conf: conf, cleanUrl: cleanUrl, secret: function () { return randomSecret(24); } };
 })();
