@@ -116,7 +116,8 @@
       var cb = h('input', { type: 'checkbox' }); cb.checked = !!th.done;
       cb.addEventListener('change', function () { th.done = cb.checked; if (th.taskId) { var tk = state.tasks.filter(function (x) { return x.id === th.taskId; })[0]; if (tk) tk.done = th.done; } persist(); renderTab(); });
       var del = h('button', { class: 'small danger', 'aria-label': 'Remove', text: 'Remove', onclick: function () {
-        d.things = d.things.filter(function (x) { return x !== th; }); persist(); renderTab(); } });
+        var at = d.things.indexOf(th); d.things.splice(at, 1); persist(); renderTab();
+        Polish.undoToast('Removed "' + th.text + '"', function () { d.things.splice(Math.min(at, d.things.length), 0, th); persist(); renderTab(); }); } });
       things.appendChild(h('div', { class: 'row' }, [
         h('label', { class: 'check grow', style: 'margin:0;color:inherit;font-size:inherit' }, [cb, h('span', { class: th.done ? 'done-text' : '', text: th.text })]), del]));
     });
@@ -173,7 +174,7 @@
     [10, 20, 30].forEach(function (n) {
       jrow.appendChild(h('button', { class: 'grow small', text: '+' + n + ' min', onclick: function () { d.jpMinutes = (d.jpMinutes || 0) + n; persist(); renderTab(); } }));
     });
-    jrow.appendChild(h('button', { class: 'small danger', text: 'Reset', onclick: function () { d.jpMinutes = 0; persist(); renderTab(); } }));
+    jrow.appendChild(h('button', { class: 'small danger', text: 'Reset', onclick: function () { var was = d.jpMinutes || 0; d.jpMinutes = 0; persist(); renderTab(); if (was) Polish.undoToast('Japanese minutes reset', function () { d.jpMinutes = was; persist(); renderTab(); }); } }));
     jp.appendChild(jrow);
     if (HUB()) jp.appendChild(h('a', { class: 'linkbtn', href: HUB(), target: '_blank', rel: 'noopener', text: 'Open my Japanese hub' }));
     out.push(jp);
@@ -250,9 +251,9 @@
       sc.appendChild(h('p', { class: 'muted', text: 'Stored encrypted in your private repo. The passphrase and token are saved on this device so you never retype them. One exception: phone times sent by your iPhone shortcut sit in that private repo unencrypted.' }));
     } else {
       sc.appendChild(h('p', { class: 'muted', text: 'One-time setup on each device. After this, syncing is automatic: no sign-in, no buttons. Your data is encrypted with your passphrase before it leaves the device, and stored in a private GitHub repo you own. The repo name, token and passphrase are remembered on this device. One exception: phone times sent by your iPhone shortcut sit in that private repo unencrypted.' }));
-      var repoIn = h('input', { type: 'text', value: sy.repo || '', placeholder: 'yourname/your-private-repo', autocapitalize: 'none', autocorrect: 'off' });
-      var tokIn = h('input', { type: 'password', value: '', placeholder: 'Fine-grained token (that repo only)', autocomplete: 'off' });
-      var passIn = h('input', { type: 'password', placeholder: 'Passphrase (8 or more characters)', autocomplete: 'off' });
+      var repoIn = h('input', { type: 'text', value: sy.repo || '', placeholder: 'yourname/your-private-repo', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', inputmode: 'url' });
+      var tokIn = h('input', { type: 'password', value: '', placeholder: 'Fine-grained token (that repo only)', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' });
+      var passIn = h('input', { type: 'password', placeholder: 'Passphrase (8 or more characters)', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' });
       var repIn = h('input', { type: 'password', placeholder: 'Type the passphrase again', autocomplete: 'off', style: 'display:none' });
       sc.appendChild(h('label', { text: 'Private repo' })); sc.appendChild(repoIn);
       sc.appendChild(h('label', { text: 'Access token' })); sc.appendChild(tokIn);
@@ -362,7 +363,17 @@
   // ---------- routing ----------
   // Each tab keeps its own scroll position (HIG: preserve state across tab switches).
   var scrollPos = {};
-  function go(tab) { scrollPos[currentTab] = window.scrollY; currentTab = tab; renderTab(); window.scrollTo(0, scrollPos[tab] || 0); }
+  var TAB_ORDER = ['today', 'train', 'progress', 'plan', 'settings'], navDepth = 0;
+  function go(tab, fromPop) {
+    if (tab === currentTab) return;
+    var dir = TAB_ORDER.indexOf(tab) > TAB_ORDER.indexOf(currentTab) ? 1 : -1;
+    scrollPos[currentTab] = window.scrollY; currentTab = tab;
+    if (!fromPop) { try { history.pushState({ tab: tab, d: ++navDepth }, '', '#' + tab); } catch (e) {} }
+    renderTab(); window.scrollTo(0, scrollPos[tab] || 0); Polish.pageAnim(dir);
+  }
+  window.addEventListener('popstate', function (e) { if (e.state && e.state.tab && U.screens[e.state.tab]) { navDepth = e.state.d || 0; go(e.state.tab, true); } });
+  U.currentTab = function () { return currentTab; };
+  U.canBack = function () { return !!(history.state && history.state.d > 0); };
   var navbar = document.getElementById('navbar');
   function updateNavbar() {
     var h1 = view.querySelector('h1'); navbar.textContent = h1 ? h1.textContent : (currentTab === 'today' ? 'Today' : '');
@@ -375,6 +386,7 @@
     var fn = U.screens[currentTab] || renderToday;
     fn().forEach(function (n) { view.appendChild(n); });
     document.querySelectorAll('#tabbar button').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === currentTab); });
+    Polish.placeGlide();
     window.scrollTo(0, sy);
     updateNavbar();
     scheduleReminders();
@@ -388,6 +400,7 @@
 
   var hashTab = (location.hash || '').replace('#', '');
   if (U.screens[hashTab]) currentTab = hashTab;   // deep link, e.g. index.html#train
+  try { history.replaceState({ tab: currentTab, d: 0 }, '', '#' + currentTab); } catch (e) {}
   renderTab();
   // Automatic sync: refresh the screen after another device's changes arrive, unless you are typing.
   Sync.onChange(function (changed) {

@@ -130,7 +130,7 @@
     } else {
       c.appendChild(h('p', { class: 'muted', text: t.name + (t.name ? '. ' : '') }));
       var w = wx ? at(wx, key, '12:00') : null;
-      c.appendChild(h('p', { text: w ? describe(w) + ' around noon.' : (wx ? 'No forecast for today.' : 'Loading weather...') }));
+      c.appendChild(w || wx ? h('p', { text: w ? describe(w) + ' around noon.' : 'No forecast for today.' }) : h('div', { class: 'skel-group', 'aria-label': 'Loading weather', role: 'status' }, [h('div', { class: 'skel', style: 'width:70%' }), h('div', { class: 'skel', style: 'width:45%' })]));
       c.appendChild(h('button', { class: 'small danger', text: 'Change town', onclick: function () { state.adapt.towns[place] = { name: '', lat: '', lon: '' }; Store.save(); rerender(); } }));
       c.appendChild(h('p', { class: 'muted', style: 'font-size:12px', text: 'Weather data by ' }));
       c.lastChild.appendChild(h('a', { href: 'https://open-meteo.com/', target: '_blank', rel: 'noopener', text: 'Open-Meteo.com' }));

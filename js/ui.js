@@ -55,7 +55,8 @@
         var row = h('div', { class: 'item' });
         fields.forEach(function (f) { row.appendChild(UI.field(f.label, item, f.key, f.type, f.ph, f.opts)); });
         row.appendChild(h('button', { class: 'small danger', text: 'Remove', onclick: function () {
-          var i = list.indexOf(item); if (i >= 0) list.splice(i, 1); UI.persist(); if (onChange) onChange(); draw(); } }));
+          var i = list.indexOf(item); if (i >= 0) list.splice(i, 1); UI.persist(); if (onChange) onChange(); draw();
+          if (i >= 0 && window.Polish) Polish.undoToast('Removed', function () { list.splice(Math.min(i, list.length), 0, item); UI.persist(); if (onChange) onChange(); draw(); }); } }));
         box.appendChild(row);
       });
       box.appendChild(h('button', { class: 'primary', style: 'margin-top:10px', text: addLabel || 'Add', onclick: function () {
