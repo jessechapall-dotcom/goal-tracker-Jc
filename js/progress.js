@@ -60,6 +60,8 @@
     });
     var c4 = card([h('h2', { text: 'Wake time' }), h('p', { class: 'muted', text: 'Hour of day you woke up, last three weeks.' }), U.lineChart(sl, {})]); out.push(c4);
 
+    out.push(Phone.card());
+
     // Japanese weekly minutes
     var jm = L.weekDays(now).reduce(function (a, k) { return a + ((state.days[k] && state.days[k].jpMinutes) || 0); }, 0);
     out.push(card([h('h2', { text: 'Japanese this week' }), h('div', { class: 'bignum' }, [h('b', { text: jm + '' }), h('span', { text: ' minutes' + (state.japanese.weeklyMinutes ? ' of ' + state.japanese.weeklyMinutes : '') })])]));

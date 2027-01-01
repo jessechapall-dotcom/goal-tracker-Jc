@@ -1,0 +1,98 @@
+/* phone.js - imports what the iPhone shortcut copied (Screen Time minutes per app, optional health numbers).
+ *
+ * Clipboard format, one item per line:
+ *   2026-12-31            optional date; yesterday when missing
+ *   Messages|14.9         app name | minutes ("1h 4m", "0:14:52" and "Messages (14m)" also work)
+ *   steps=8123            optional: steps, sleep (minutes), restinghr
+ *
+ * Saved to days[date].imported = { phone:{app:min}, web:{site:min}, steps, sleepMin, restingHr, at }.
+ * A new import replaces only the parts it contains, and never touches anything typed in the app.
+ */
+(function () {
+  var St = Store, U = UI, h = U.h;
+  var HEALTH = { steps: 'steps', sleep: 'sleepMin', restinghr: 'restingHr' };
+  var DAY = 24 * 60;
+
+  // Returns minutes, or null when the text is not a duration. A bare number is minutes.
+  function minutes(text) {
+    var t = String(text).replace(/[\u200e\u200f\u202f\u00a0]/g, ' ').trim().toLowerCase(), m;
+    if (/^\d+([.,]\d+)?$/.test(t)) return +t.replace(',', '.');
+    if ((m = /^(\d+):(\d\d):(\d\d)$/.exec(t))) return +m[1] * 60 + +m[2] + m[3] / 60;
+    if ((m = /^(\d+):(\d\d)$/.exec(t))) return +m[1] + m[2] / 60; // M:SS
+    var re = /(\d+(?:[.,]\d+)?)\s*(hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)\b\.?,?\s*(?:and\s+)?/g, sum = 0, hit = false;
+    var rest = t.replace(re, function (_, n, u) {
+      hit = true; n = +n.replace(',', '.'); sum += u[0] === 'h' ? n * 60 : u[0] === 'm' ? n : n / 60; return '';
+    });
+    return hit && !rest.trim() ? sum : null;
+  }
+
+  function parse(text, today) {
+    var out = { date: '', phone: {}, web: {}, health: {}, skipped: [] };
+    String(text || '').split(/\r?\n/).forEach(function (raw) {
+      var line = raw.replace(/[\u200e\u200f]/g, '').trim(), m, name, min;
+      if (!line) return;
+      if ((m = /^(?:date\s*[:=|]\s*)?(\d{4}-\d\d-\d\d)$/i.exec(line))) {
+        if (out.date && out.date !== m[1]) throw new Error('That text covers more than one day. Copy one day at a time.');
+        out.date = m[1]; return;
+      }
+      if ((m = /^(\w+)\s*=\s*(\d+(?:\.\d+)?)$/.exec(line)) && HEALTH[m[1].toLowerCase()]) { out.health[HEALTH[m[1].toLowerCase()]] = +m[2]; return; }
+      if ((m = /^(.*\S)\s*\|\s*([^|]+)$/.exec(line)) || (m = /^(.*\S)\s*\(([^()]+)\)$/.exec(line))) { name = m[1].trim(); min = minutes(m[2]); }
+      if (!name || min === null || min === undefined) { out.skipped.push(line); return; }
+      var site = /^https?:\/\//i.test(name) || /^([a-z0-9-]+\.)+[a-z]{2,}$/.test(name);
+      var box = site ? out.web : out.phone, key = site ? name.replace(/^https?:\/\//i, '').replace(/\/$/, '') : name;
+      box[key] = (Object.prototype.hasOwnProperty.call(box, key) ? box[key] : 0) + min;
+    });
+    var hasPhone = Object.keys(out.phone).length + Object.keys(out.web).length > 0;
+    if (!hasPhone && !Object.keys(out.health).length) throw new Error('No app times found in that text. Run the shortcut first, then paste.');
+    if (total(out.phone) > DAY) throw new Error('Those times add up to more than 24 hours, so the shortcut is probably not sending minutes.');
+    out.assumedDate = !out.date;
+    if (!out.date) out.date = St.dateKey(St.addDays(today || new Date(), -1));
+    if (St.dateKey(St.parseKey(out.date)) !== out.date) throw new Error('The date in that text is not a real date.');
+    if (out.date > St.dateKey(today || new Date())) throw new Error('The date in that text is in the future.');
+    return out;
+  }
+
+  function total(box) { return Object.keys(box || {}).reduce(function (a, k) { return a + box[k]; }, 0); }
+  function rounded(box) { var o = {}; Object.keys(box).forEach(function (k) { o[k] = Math.round(box[k] * 10) / 10; }); return o; }
+  function fmt(min) { min = Math.round(min); return min >= 60 ? Math.floor(min / 60) + 'h ' + (min % 60) + 'm' : min + 'm'; }
+
+  function save(p) {
+    var d = St.day(p.date), im = d.imported || (d.imported = {});
+    if (Object.keys(p.phone).length + Object.keys(p.web).length) { im.phone = rounded(p.phone); im.web = rounded(p.web); }
+    Object.keys(p.health).forEach(function (k) { im[k] = p.health[k]; });
+    im.at = new Date().toISOString();
+    St.save();
+  }
+
+  function card() {
+    var state = St.state, keys = Object.keys(state.days).filter(function (k) { var i = state.days[k].imported; return i && i.phone; }).sort();
+    var c = U.card([h('h2', { text: 'Phone time' })]), last = keys[keys.length - 1];
+    if (last) {
+      var ph = state.days[last].imported.phone;
+      c.appendChild(h('div', { class: 'bignum' }, [h('b', { text: fmt(total(ph)) }), h('span', { text: ' on ' + last })]));
+      Object.keys(ph).sort(function (a, b) { return ph[b] - ph[a]; }).slice(0, 5).forEach(function (a) {
+        c.appendChild(h('div', { class: 'between' }, [h('span', { text: a }), h('span', { class: 'muted', text: fmt(ph[a]) })]));
+      });
+      if (keys.length > 1) c.appendChild(U.lineChart(keys.slice(-28).map(function (k) {
+        return { x: St.parseKey(k).getTime(), y: +(total(state.days[k].imported.phone) / 60).toFixed(2) }; }), {}));
+    } else c.appendChild(h('p', { class: 'muted', text: 'Run your phone time shortcut, then tap Paste. It stays on this device unless you use Private sync.' }));
+
+    var ta = h('textarea', { placeholder: 'Or paste the text here', 'aria-label': 'Phone time text' }), manual = h('div', { hidden: true });
+    function take(text) {
+      try {
+        var p = parse(text); save(p);
+        U.rerender();
+        U.toast('Saved for ' + p.date + (p.assumedDate ? ' (no date in the text, so yesterday)' : '') + (p.skipped.length ? '. Could not read ' + p.skipped.length + ' line' + (p.skipped.length > 1 ? 's' : '') + ', such as "' + p.skipped[0].slice(0, 40) + '"' : ''));
+      } catch (e) { manual.hidden = false; U.toast(e.message); }
+    }
+    manual.appendChild(ta);
+    manual.appendChild(h('button', { text: 'Save this text', onclick: function () { take(ta.value); } }));
+    c.appendChild(h('button', { class: 'primary', text: 'Paste from shortcut', onclick: function () {
+      if (!navigator.clipboard || !navigator.clipboard.readText) { manual.hidden = false; return; }
+      navigator.clipboard.readText().then(take, function () { manual.hidden = false; U.toast('Could not read the clipboard. Paste into the box instead.'); });
+    } }));
+    c.appendChild(manual);
+    return c;
+  }
+  window.Phone = { parse: parse, minutes: minutes, save: save, card: card };
+})();
