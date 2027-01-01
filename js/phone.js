@@ -3,6 +3,7 @@
  * Clipboard format, one item per line:
  *   2026-12-31            optional date; yesterday when missing
  *   Messages|14.9         app name | minutes ("1h 4m", "0:14:52" and "Messages (14m)" also work)
+ *   App|296 min|TikTok    extra fields are used as the name when iOS only says "App"
  *   steps=8123            optional: steps, sleep (minutes), restinghr
  *
  * Saved to days[date].imported = { phone:{app:min}, web:{site:min}, steps, sleepMin, restingHr, at }.
@@ -14,7 +15,11 @@
 (function () {
   var St = Store, U = UI, h = U.h;
   var HEALTH = { steps: 'steps', sleep: 'sleepMin', restinghr: 'restingHr' };
-  var DAY = 24 * 60;
+  var DAY = 24 * 60, UNKNOWN = 'Unknown app';
+  // iOS lists some of its own screens as apps. These are dropped; the call screen counts as Phone.
+  var SYSTEM = /^(User Authentication|ServicesPaymentAngel|BusinessActionSheet|ScreenTimeUnlock|[A-Z]\w*(UI|UIService|ViewService))$/;
+  var RENAME = { InCallService: 'Phone' };
+  var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
 
   // Returns minutes, or null when the text is not a duration. A bare number is minutes.
   function minutes(text) {
@@ -29,6 +34,15 @@
     return hit && !rest.trim() ? sum : null;
   }
 
+  // iOS sometimes names an app just "App". Use the first extra field that says more.
+  function betterName(extra) {
+    for (var i = 0; i < extra.length; i++) {
+      var t = extra[i].replace(/\s*\([^()]*\)$/, '').trim();
+      if (t && t !== 'App' && minutes(t) === null) return t;
+    }
+    return UNKNOWN;
+  }
+
   function parse(text, today) {
     var out = { date: '', phone: {}, web: {}, health: {}, skipped: [] };
     String(text || '').split(/\r?\n/).forEach(function (raw) {
@@ -39,10 +53,16 @@
         out.date = m[1]; return;
       }
       if ((m = /^(\w+)\s*=\s*(\d+(?:\.\d+)?)$/.exec(line)) && HEALTH[m[1].toLowerCase()]) { out.health[HEALTH[m[1].toLowerCase()]] = +m[2]; return; }
-      if ((m = /^(.*\S)\s*\|\s*([^|]+)$/.exec(line)) || (m = /^(.*\S)\s*\(([^()]+)\)$/.exec(line))) { name = m[1].trim(); min = minutes(m[2]); }
+      var parts = line.split('|').map(function (x) { return x.trim(); });
+      if (parts.length > 1) { name = parts[0]; min = minutes(parts[1]); if (!name || name === 'App') name = betterName(parts.slice(2)); }
+      else if ((m = /^(.*\S)\s*\(([^()]+)\)$/.exec(line))) { name = m[1].trim(); min = minutes(m[2]); if (name === 'App') name = UNKNOWN; }
       if (!name || min === null || min === undefined) { out.skipped.push(line); return; }
-      var site = /^https?:\/\//i.test(name) || /^([a-z0-9-]+\.)+[a-z]{2,}$/.test(name);
+      if (SYSTEM.test(name)) return;
+      if (has(RENAME, name)) name = RENAME[name];
+      // A name like com.company.app is an app iOS could not name, not a website.
+      var site = /^https?:\/\//i.test(name) || (/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(name) && !/^(com|net|org|io|co|app|me|us|tv|dev)\./.test(name));
       var box = site ? out.web : out.phone, key = site ? name.replace(/^https?:\/\//i, '').replace(/\/$/, '') : name;
+      if (key === UNKNOWN) { for (var n = 2; has(box, key); n++) key = UNKNOWN + ' ' + n; } // different apps, so never add them together
       box[key] = (Object.prototype.hasOwnProperty.call(box, key) ? box[key] : 0) + min;
     });
     var hasPhone = Object.keys(out.phone).length + Object.keys(out.web).length > 0;
@@ -58,6 +78,13 @@
   function total(box) { return Object.keys(box || {}).reduce(function (a, k) { return a + box[k]; }, 0); }
   function rounded(box) { var o = {}; Object.keys(box).forEach(function (k) { o[k] = Math.round(box[k] * 10) / 10; }); return o; }
   function fmt(min) { min = Math.round(min); return min >= 60 ? Math.floor(min / 60) + 'h ' + (min % 60) + 'm' : min + 'm'; }
+
+  function rename(box, old) {
+    var name = (prompt('Which app was this? Settings > Screen Time shows its name.') || '').trim();
+    if (!name || name === old) return;
+    box[name] = Math.round(((has(box, name) ? box[name] : 0) + box[old]) * 10) / 10;
+    delete box[old]; St.save(); U.rerender();
+  }
 
   function save(p) {
     var d = St.day(p.date), im = d.imported || (d.imported = {});
@@ -116,7 +143,8 @@
       var ph = state.days[last].imported.phone;
       c.appendChild(h('div', { class: 'bignum' }, [h('b', { text: fmt(total(ph)) }), h('span', { text: ' on ' + last })]));
       Object.keys(ph).sort(function (a, b) { return ph[b] - ph[a]; }).slice(0, 5).forEach(function (a) {
-        c.appendChild(h('div', { class: 'between' }, [h('span', { text: a }), h('span', { class: 'muted', text: fmt(ph[a]) })]));
+        var left = a.indexOf(UNKNOWN) === 0 ? h('button', { class: 'small', text: a + ', tap to name', onclick: function () { rename(ph, a); } }) : h('span', { text: a });
+        c.appendChild(h('div', { class: 'between' }, [left, h('span', { class: 'muted', text: fmt(ph[a]) })]));
       });
       if (keys.length > 1) c.appendChild(U.lineChart(keys.slice(-28).map(function (k) {
         return { x: St.parseKey(k).getTime(), y: +(total(state.days[k].imported.phone) / 60).toFixed(2) }; }), {}));
