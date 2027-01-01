@@ -126,7 +126,7 @@
     var r = state.reminderRules, d = dow(key), tgt = sleepTarget(state, key);
     var quietBefore = mins(tgt ? tgt.wake : r.quietBefore) + 30, quietAfter = mins(r.quietAfter);
     var inClass = function (t) {
-      return r.silentInClass && state.schedule.some(function (s) { return s.type === 'class' && +s.dow === d && mins(s.start) <= t && t < mins(s.end || '00:00') ; });
+      return r.silentInClass && (!window.Adapt || Adapt.classDay(state, key)) && state.schedule.some(function (s) { return s.type === 'class' && +s.dow === d && mins(s.start) <= t && t < mins(s.end || '00:00') ; });
     };
     var list = state.reminders.filter(function (x) { return (x.days || []).indexOf(d) >= 0; })
       .sort(function (a, b) { return (a.priority || 5) - (b.priority || 5); }).slice(0, r.max || 3);

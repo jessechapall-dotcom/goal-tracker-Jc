@@ -2,10 +2,10 @@
  * Service worker: caches the app shell for offline use and shows local notifications.
  * Bump CACHE_VERSION whenever any shipped file changes so clients pick up the update.
  */
-var CACHE_VERSION = 'goal-tracker-v6';
+var CACHE_VERSION = 'goal-tracker-v8';
 var SHELL = [
   './', 'index.html', 'styles.css', 'manifest.json',
-  'js/schema.js', 'js/store.js', 'js/logic.js', 'js/ui.js', 'js/sync.js', 'js/train.js', 'js/phone.js', 'js/progress.js', 'js/plan.js', 'js/app.js',
+  'js/schema.js', 'js/store.js', 'js/logic.js', 'js/ui.js', 'js/adapt.js', 'js/sync.js', 'js/train.js', 'js/phone.js', 'js/progress.js', 'js/plan.js', 'js/app.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'
 ];
 
