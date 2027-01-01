@@ -238,31 +238,36 @@
     rc.appendChild(h('button', { style: 'margin-bottom:8px', text: 'Send test notification', disabled: !supported, onclick: testNotification }));
     out.push(rc);
 
-    // Private sync between devices (encrypted on the device; see js/sync.js)
-    var sc = card([h('h2', { text: 'Private sync' }),
-      h('p', { class: 'muted', text: 'Your data is encrypted on this device with a passphrase only you know, then stored in a private GitHub repo you own. Nobody else can read it, not even GitHub. Use the same repo, token and passphrase on each device. One exception: phone times sent by your iPhone shortcut sit in that private repo unencrypted.' })]);
-    var sy = Sync.cfg();
-    var repoIn = h('input', { type: 'text', value: sy.repo || '', placeholder: 'yourname/your-private-repo', autocapitalize: 'none', autocorrect: 'off' });
-    var tokIn = h('input', { type: 'password', value: sy.token || '', placeholder: 'Fine-grained token (that repo only)', autocomplete: 'off' });
-    var passIn = h('input', { type: 'password', placeholder: 'Passphrase (not saved, type it each time)', autocomplete: 'off' });
-    function saveCfg() { var c = Sync.cfg(); c.repo = repoIn.value.trim(); c.token = tokIn.value.trim(); Sync.setCfg(c); }
-    repoIn.addEventListener('input', saveCfg); tokIn.addEventListener('input', saveCfg);
-    function needPass() { if (passIn.value.length < 8) { toast('Use a passphrase of at least 8 characters.'); return false; } return true; }
-    sc.appendChild(h('label', { text: 'Private repo' })); sc.appendChild(repoIn);
-    sc.appendChild(h('label', { text: 'Access token' })); sc.appendChild(tokIn);
-    sc.appendChild(h('label', { text: 'Passphrase' })); sc.appendChild(passIn);
-    sc.appendChild(h('div', { class: 'row', style: 'margin-top:12px' }, [
-      h('button', { class: 'primary grow', text: 'Push this device', onclick: function () {
-        if (!needPass()) return; saveCfg(); toast('Encrypting and saving...');
-        Sync.push(St.exportJSON(), passIn.value).then(function () { toast('Saved. Other devices can pull now.'); renderTab(); })
-          .catch(function (e) { toast(e.message); }); } }),
-      h('button', { class: 'grow', text: 'Pull to this device', onclick: function () {
-        if (!needPass()) return; saveCfg();
-        Sync.pull(passIn.value).then(function (text) {
-          if (!confirm('Replace everything on this device with the synced copy?')) return;
-          St.importJSON(text); state = St.state; applyLook(); toast('Pulled'); renderTab();
-        }).catch(function (e) { toast(e.message); }); } })]));
-    sc.appendChild(h('p', { class: 'muted', text: sy.lastSync ? 'Last sync on this device: ' + new Date(sy.lastSync).toLocaleString() : 'Not synced yet.' }));
+    // Private sync: set up once per device, then it runs by itself (see js/sync.js for how devices are merged safely)
+    var sy = Sync.cfg(), sc = card([h('h2', { text: 'Sync between devices' })]);
+    if (sy.connected) {
+      sc.appendChild(h('p', { text: 'Connected. Your data syncs by itself when the app opens, after changes, and when you come back to it.' }));
+      sc.appendChild(h('p', { class: 'muted', text: sy.lastError ? 'Last try failed: ' + sy.lastError + '. It will retry.' : 'Last synced ' + new Date(sy.lastSync).toLocaleString() + '.' }));
+      if (sy.lastConflicts && sy.lastConflicts.length) sc.appendChild(h('p', { class: 'hint', text: 'Two devices edited the same thing (' + sy.lastConflicts.length + '). The newer edit was kept; nothing else was lost.' }));
+      sc.appendChild(h('div', { class: 'row' }, [
+        h('button', { class: 'primary grow', text: 'Sync now', onclick: function () { toast('Syncing...'); Sync.run().then(function (r) { toast(r.changed ? 'Synced. Updated from your other device.' : 'Synced.'); renderTab(); }).catch(function (e) { toast(e.message); renderTab(); }); } }),
+        h('button', { class: 'small danger', text: 'Disconnect', onclick: function () { if (confirm('Stop syncing on this device? Your data here stays. You can reconnect later.')) { Sync.disconnect(); renderTab(); } } })]));
+      sc.appendChild(h('p', { class: 'muted', text: 'Stored encrypted in your private repo. The passphrase and token are saved on this device so you never retype them. One exception: phone times sent by your iPhone shortcut sit in that private repo unencrypted.' }));
+    } else {
+      sc.appendChild(h('p', { class: 'muted', text: 'One-time setup on each device. After this, syncing is automatic: no sign-in, no buttons. Your data is encrypted with your passphrase before it leaves the device, and stored in a private GitHub repo you own. The repo name, token and passphrase are remembered on this device. One exception: phone times sent by your iPhone shortcut sit in that private repo unencrypted.' }));
+      var repoIn = h('input', { type: 'text', value: sy.repo || '', placeholder: 'yourname/your-private-repo', autocapitalize: 'none', autocorrect: 'off' });
+      var tokIn = h('input', { type: 'password', value: '', placeholder: 'Fine-grained token (that repo only)', autocomplete: 'off' });
+      var passIn = h('input', { type: 'password', placeholder: 'Passphrase (8 or more characters)', autocomplete: 'off' });
+      var repIn = h('input', { type: 'password', placeholder: 'Type the passphrase again', autocomplete: 'off', style: 'display:none' });
+      sc.appendChild(h('label', { text: 'Private repo' })); sc.appendChild(repoIn);
+      sc.appendChild(h('label', { text: 'Access token' })); sc.appendChild(tokIn);
+      sc.appendChild(h('label', { text: 'Passphrase' })); sc.appendChild(passIn);
+      sc.appendChild(repIn);
+      sc.appendChild(h('button', { class: 'primary block', style: 'margin-top:12px', text: 'Connect this device', onclick: function () {
+        if (!repoIn.value.trim() || !tokIn.value.trim()) { toast('Add the repo and the token.'); return; }
+        if (passIn.value.length < 8) { toast('Use a passphrase of at least 8 characters.'); return; }
+        toast('Connecting...');
+        Sync.connect(repoIn.value, tokIn.value, passIn.value, repIn.style.display === 'none' ? undefined : repIn.value).then(function () { toast('Connected. It syncs by itself from now on.'); renderTab(); })
+          .catch(function (e) {
+            if (e.code === 'NEW_REPO') { repIn.style.display = ''; repIn.focus(); toast('Nothing saved there yet, so this is your first device. Type the passphrase again to be sure.'); }
+            else toast(e.message);
+          }); } }));
+    }
     out.push(sc);
 
     // Backup
@@ -364,6 +369,12 @@
   var hashTab = (location.hash || '').replace('#', '');
   if (U.screens[hashTab]) currentTab = hashTab;   // deep link, e.g. index.html#train
   renderTab();
+  // Automatic sync: refresh the screen after another device's changes arrive, unless you are typing.
+  Sync.onChange(function (changed) {
+    var ae = document.activeElement, typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
+    if (!typing && (changed || currentTab === 'settings')) { applyLook(); renderTab(); }
+  });
+  Sync.start();
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {

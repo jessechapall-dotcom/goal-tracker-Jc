@@ -1,25 +1,31 @@
 /*
- * sync.js - optional private sync between Jesse's devices.
- * The app code is public, the DATA never is. Data is encrypted ON THE DEVICE (AES-GCM, key from a passphrase
- * via PBKDF2) and only the ciphertext is stored in a PRIVATE GitHub repo (file data.enc.json) using a
- * fine-grained token limited to that one repo. The passphrase is never stored or sent. Token stays on the device.
- * Conflict rule: explicit Push (this device wins) or Pull (other device wins). No silent merging.
+ * sync.js - automatic private sync between your devices.
+ * The app code is public, your DATA never is. Data is encrypted ON THE DEVICE (AES-GCM, key from a passphrase via
+ * PBKDF2) and only the ciphertext is stored in a PRIVATE GitHub repo (data.enc.json), using a fine-grained token
+ * limited to that one repo. Set up once per device: repo, token and passphrase are remembered on that device
+ * (the data itself already sits unencrypted in this device's own storage, so this adds no new exposure there).
+ *
+ * How two devices stay safe: every sync does a THREE-WAY MERGE against the copy this device last synced.
+ *  - changed on one device only: taken
+ *  - new items (workouts, tasks, days...) on both: both kept
+ *  - same item changed differently on both: the newer device's value wins and the overlap is reported, never silent
+ * Nothing is ever replaced wholesale, so one device cannot wipe another's logged data.
  */
 (function () {
-  var CFG_KEY = 'goalTracker.sync';   // separate from app data, so exports/backups never include the token
+  var CFG_KEY = 'goalTracker.sync';          // repo, token, passphrase, status. Separate from app data so exports never include it
+  var BASE_KEY = 'goalTracker.sync.base';    // the merged copy as of this device's last successful sync
   var FILE = 'data.enc.json';
   var enc = new TextEncoder(), dec = new TextDecoder();
 
   function cfg() { try { return JSON.parse(localStorage.getItem(CFG_KEY)) || {}; } catch (e) { return {}; } }
   function setCfg(c) { localStorage.setItem(CFG_KEY, JSON.stringify(c)); }
+  function patchCfg(p) { var c = cfg(); Object.keys(p).forEach(function (k) { c[k] = p[k]; }); setCfg(c); }
 
   function b64(buf) { var s = '', b = new Uint8Array(buf); for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); }
   function unb64(str) { var s = atob(str), b = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
-
   function key(pass, salt) {
     return crypto.subtle.importKey('raw', enc.encode(pass), 'PBKDF2', false, ['deriveKey']).then(function (base) {
-      return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: 250000, hash: 'SHA-256' }, base,
-        { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: 250000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
     });
   }
   function encrypt(text, pass) {
@@ -28,46 +34,144 @@
       .then(function (ct) { return JSON.stringify({ v: 1, salt: b64(salt), iv: b64(iv), ct: b64(ct) }); });
   }
   function decrypt(json, pass) {
-    var o = JSON.parse(json), salt = unb64(o.salt), iv = unb64(o.iv);
-    return key(pass, salt).then(function (k) { return crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv }, k, unb64(o.ct)); })
+    var o = JSON.parse(json);
+    return key(pass, unb64(o.salt)).then(function (k) { return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(o.iv) }, k, unb64(o.ct)); })
       .then(function (pt) { return dec.decode(pt); })
-      .catch(function () { throw new Error('Wrong passphrase, or the data is damaged'); });
+      .catch(function () { throw new Error('Wrong passphrase, or the synced data is damaged'); });
   }
 
+  // ---- GitHub contents API ----
   function api(method, body) {
     var c = cfg();
-    if (!c.repo || !c.token) return Promise.reject(new Error('Add the private repo and token first'));
     return fetch('https://api.github.com/repos/' + c.repo + '/contents/' + FILE, {
-      method: method,
+      method: method, cache: 'no-store',
       headers: { 'Authorization': 'Bearer ' + c.token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined
     });
   }
-  function fail(r, what) {
-    if (r.status === 401 || r.status === 403) throw new Error('GitHub refused the token (check it can read and write Contents on that repo)');
-    if (r.status === 404) throw new Error('Repo or file not found (check the repo name)');
-    throw new Error(what + ' failed (' + r.status + ')');
+  function httpError(r, what) {
+    var e = new Error(r.status === 401 || r.status === 403 ? 'GitHub refused the token (it needs Contents read and write on that repo)'
+      : r.status === 404 ? 'Repo not found (check the name and the token\'s access)' : what + ' failed (' + r.status + ')');
+    e.status = r.status; return e;
   }
 
-  // Send this device's data (encrypted) to the private repo.
-  function push(text, pass) {
-    return Promise.all([encrypt(text, pass), api('GET')]).then(function (x) {
-      var body = { message: 'sync', content: btoa(x[0]) };
-      if (x[1].ok) return x[1].json().then(function (j) { body.sha = j.sha; return body; });
-      if (x[1].status === 404) return body; // first push creates the file
-      fail(x[1], 'Reading');
-    }).then(function (body) { return api('PUT', body); })
-      .then(function (r) { if (!r.ok) fail(r, 'Saving'); var c = cfg(); c.lastSync = new Date().toISOString(); setCfg(c); });
+  // ---- three-way merge ----
+  function canon(x) {
+    if (Array.isArray(x)) return '[' + x.map(canon).join(',') + ']';
+    if (x && typeof x === 'object') return '{' + Object.keys(x).sort().map(function (k) { return JSON.stringify(k) + ':' + canon(x[k]); }).join(',') + '}';
+    return JSON.stringify(x === undefined ? null : x);
   }
-  // Fetch and decrypt the data stored in the private repo. Resolves to JSON text.
-  function pull(pass) {
+  function eq(a, b) { return a === b || (a !== undefined && b !== undefined && canon(a) === canon(b)); }
+  function isObj(x) { return x && typeof x === 'object' && !Array.isArray(x); }
+  function idList(a) { return Array.isArray(a) && a.every(function (x) { return isObj(x) && x.id !== undefined; }); }
+  function merge(path, b, l, r, ctx) {
+    if (eq(l, r)) return l;
+    if (eq(l, b)) return r;
+    if (eq(r, b)) return l;
+    if (isObj(l) && isObj(r)) {
+      var bb = isObj(b) ? b : {}, out = {}, keys = {};
+      Object.keys(l).concat(Object.keys(r)).forEach(function (k) { keys[k] = 1; });
+      Object.keys(keys).forEach(function (k) { var v = merge(path + '/' + k, bb[k], l[k], r[k], ctx); if (v !== undefined) out[k] = v; });
+      return out;
+    }
+    if (idList(l) && idList(r)) {
+      var bm = {}, lm = {}, rm = {}, order = [];
+      (Array.isArray(b) && idList(b) ? b : []).forEach(function (x) { bm[x.id] = x; });
+      l.forEach(function (x) { lm[x.id] = x; order.push(x.id); });
+      r.forEach(function (x) { rm[x.id] = x; if (!(x.id in lm)) order.push(x.id); });
+      var res = [];
+      order.forEach(function (id) { var v = merge(path + '#' + id, bm[id], lm[id], rm[id], ctx); if (v !== undefined) res.push(v); });
+      return res;
+    }
+    // Real overlap: the same value changed differently on both devices.
+    if (l === undefined) return r;   // deleted on one side but edited on the other: keep the edit
+    if (r === undefined) return l;
+    ctx.conflicts.push(path);
+    return ctx.localNewer ? l : r;
+  }
+  function strip(o) { var c = JSON.parse(JSON.stringify(o)); delete c.updatedAt; return c; }
+
+  // ---- sync engine ----
+  var running = false, again = false, timer = null, listeners = [];
+  function notify(changed) { listeners.forEach(function (f) { try { f(changed); } catch (e) {} }); }
+
+  function once(opts, attempt) {
+    var c = cfg(), sha = null, remote = null;
     return api('GET').then(function (r) {
-      if (r.status === 404) throw new Error('Nothing saved there yet. Push from your other device first.');
-      if (!r.ok) fail(r, 'Reading');
+      if (r.status === 404) return null;
+      if (!r.ok) throw httpError(r, 'Reading');
       return r.json();
-    }).then(function (j) { return decrypt(atob(j.content.replace(/\n/g, '')), pass); })
-      .then(function (text) { var c = cfg(); c.lastSync = new Date().toISOString(); setCfg(c); return text; });
+    }).then(function (j) {
+      if (!j) return null;
+      sha = j.sha;
+      return decrypt(atob(j.content.replace(/\n/g, '')), c.pass).then(function (t) { remote = JSON.parse(t); });
+    }).then(function () {
+      if (remote === null && opts.connecting && opts.confirm !== c.pass) { var e = new Error('NEW_REPO'); e.code = 'NEW_REPO'; throw e; }
+      // Everything below until replaceState is synchronous, so edits made while we waited on the network are included.
+      var local = JSON.parse(JSON.stringify(Store.state)), changed = false, conflicts = [];
+      var base; try { base = JSON.parse(localStorage.getItem(BASE_KEY)); } catch (e) { base = null; }
+      base = base || Schema.emptyState();
+      var merged;
+      if (remote === null) merged = local;
+      else {
+        var ctx = { conflicts: conflicts, localNewer: (local.updatedAt || '') >= (remote.updatedAt || '') };
+        merged = merge('', strip(base), strip(local), strip(Store.normalize(remote)), ctx);
+        merged.updatedAt = new Date().toISOString();
+        if (!eq(strip(merged), strip(local))) { Store.replaceState(merged); changed = true; }
+      }
+      var needPush = remote === null || !eq(strip(merged), strip(Store.normalize(remote)));
+      if (!needPush) return { merged: merged, changed: changed, conflicts: conflicts };
+      return encrypt(JSON.stringify(merged), c.pass).then(function (text) {
+        var body = { message: 'sync', content: btoa(text) }; if (sha) body.sha = sha;
+        return api('PUT', body);
+      }).then(function (r) {
+        if ((r.status === 409 || r.status === 422) && attempt < 3) return { retry: true };   // the other device wrote in between: merge again
+        if (!r.ok) throw httpError(r, 'Saving');
+        return { merged: merged, changed: changed, conflicts: conflicts };
+      });
+    }).then(function (res) {
+      if (res.retry) return once(opts, attempt + 1);
+      localStorage.setItem(BASE_KEY, JSON.stringify(res.merged));
+      return res;
+    });
   }
 
-  window.Sync = { cfg: cfg, setCfg: setCfg, push: push, pull: pull };
+  // Run one sync now. Resolves to { changed, conflicts } or rejects with an Error.
+  function run(opts) {
+    opts = opts || {};
+    var c = cfg();
+    if (!c.repo || !c.token || !c.pass) return Promise.reject(new Error('Not set up on this device'));
+    if (running) { again = true; return Promise.resolve({ changed: false, skipped: true }); }
+    running = true;
+    return once(opts, 0).then(function (res) {
+      running = false;
+      patchCfg({ connected: true, lastSync: new Date().toISOString(), lastError: '', lastConflicts: res.conflicts.length ? res.conflicts.slice(0, 6) : [] });
+      notify(res.changed);
+      if (again) { again = false; schedule(1500); }
+      return res;
+    }).catch(function (e) {
+      running = false; again = false;
+      if (e.code !== 'NEW_REPO') patchCfg({ lastError: e.message || String(e) });
+      notify(false); throw e;
+    });
+  }
+  function schedule(ms) { clearTimeout(timer); timer = setTimeout(function () { if (cfg().connected) run().catch(function () {}); }, ms == null ? 8000 : ms); }
+
+  function connect(repo, token, pass, repeat) {
+    setCfg({ repo: repo.trim(), token: token.trim(), pass: pass, connected: false });
+    return run({ connecting: true, confirm: repeat }).catch(function (e) { if (e.code !== 'NEW_REPO') patchCfg({ pass: cfg().connected ? cfg().pass : '' }); throw e; });
+  }
+  function disconnect() { var c = cfg(); setCfg({ repo: c.repo || '' }); localStorage.removeItem(BASE_KEY); }
+
+  // Sync when the app opens, when it comes back to the foreground, when the network returns, after edits, and every few minutes.
+  function start() {
+    Store.afterSave = function () { if (cfg().connected) schedule(); };
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && cfg().connected) run().catch(function () {}); });
+    window.addEventListener('online', function () { if (cfg().connected) run().catch(function () {}); });
+    setInterval(function () { if (!document.hidden && cfg().connected) run().catch(function () {}); }, 5 * 60000);
+    if (cfg().connected) run().catch(function () {});
+  }
+
+  window.Sync = { cfg: cfg, setCfg: setCfg, connect: connect, disconnect: disconnect, run: run, start: start, onChange: function (f) { listeners.push(f); },
+    _merge: function (b, l, r, localNewer) { var ctx = { conflicts: [], localNewer: localNewer }; return { value: merge('', b, l, r, ctx), conflicts: ctx.conflicts }; } };
 })();

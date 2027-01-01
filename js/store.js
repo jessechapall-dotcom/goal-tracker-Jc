@@ -42,6 +42,7 @@
     state.updatedAt = new Date().toISOString();
     try { localStorage.setItem(S.STORAGE_KEY, JSON.stringify(state)); }
     catch (e) { console.warn('Could not save', e); }
+    if (window.Store && Store.afterSave) Store.afterSave();
   }
 
   function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
@@ -116,6 +117,13 @@
     });
     save(); return sum;
   }
+  // Replace the contents of the SAME state object (other code holds a reference to it). Used by sync. Does not trigger sync.
+  function replaceState(next) {
+    var n = normalize(JSON.parse(JSON.stringify(next)));
+    Object.keys(state).forEach(function (k) { delete state[k]; });
+    Object.assign(state, n);
+    try { localStorage.setItem(S.STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+  }
   function reset() { state = S.emptyState(); save(); }
 
   window.Store = {
@@ -124,6 +132,6 @@
     save: save, uid: uid, day: day,
     dateKey: dateKey, addDays: addDays, parseKey: parseKey, monthKey: monthKey, weekKey: weekKey,
     habitMissedYesterday: habitMissedYesterday,
-    exportJSON: exportJSON, importJSON: importJSON, mergePlan: mergePlan, reset: reset
+    exportJSON: exportJSON, importJSON: importJSON, mergePlan: mergePlan, replaceState: replaceState, reset: reset
   };
 })();
