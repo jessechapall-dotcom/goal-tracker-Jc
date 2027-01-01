@@ -6,7 +6,7 @@ importScripts('js/version.js');
 var CACHE_VERSION = 'goal-tracker-v' + self.APP_VERSION;
 var SHELL = [
   './', 'index.html', 'styles.css', 'manifest.json', 'js/version.js',
-  'js/schema.js', 'js/store.js', 'js/logic.js', 'js/ui.js', 'js/adapt.js', 'js/sync.js', 'js/train.js', 'js/phone.js', 'js/progress.js', 'js/plan.js', 'js/polish.js', 'js/app.js',
+  'js/schema.js', 'js/store.js', 'js/logic.js', 'js/ui.js', 'js/adapt.js', 'js/sync.js', 'js/train.js', 'js/phone.js', 'js/progress.js', 'js/plan.js', 'js/push.js', 'js/polish.js', 'js/app.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'
 ];
 
@@ -49,8 +49,15 @@ self.addEventListener('notificationclick', function (e) {
   }));
 });
 
-// STUB: real Web Push would arrive here once push-server/ is built (see push-server/worker.js).
+// Closed-app reminders. The push server sends an EMPTY wake-up; the wording never leaves this device.
+// The app keeps the next few days of reminders in the 'goal-tracker-push' cache; here we pick the one that is due.
 self.addEventListener('push', function (e) {
-  var data = {}; try { data = e.data ? e.data.json() : {}; } catch (err) {}
-  e.waitUntil(self.registration.showNotification(data.title || 'Goal Tracker', { body: data.body || '', icon: 'icons/icon-192.png' }));
+  e.waitUntil((async function () {
+    var list = [], shown = [], cache;
+    try { cache = await caches.open('goal-tracker-push'); var r = await cache.match('reminders.json'); if (r) list = await r.json(); var q = await cache.match('shown.json'); if (q) shown = await q.json(); } catch (err) {}
+    var now = Date.now() / 1000;
+    var due = list.filter(function (x) { return x.t <= now + 90 && x.t > now - 900 && shown.indexOf(x.tag) < 0; }).sort(function (a, b) { return a.t - b.t; })[0];
+    if (due) { shown.push(due.tag); try { await cache.put('shown.json', new Response(JSON.stringify(shown.slice(-200)))); } catch (err) {} }
+    await self.registration.showNotification(due ? due.label : 'Goal Tracker', { body: due ? (due.body || 'Open the app') : 'Open the app to check in.', icon: 'icons/icon-192.png', tag: due ? due.tag : 'push-generic' });
+  })());
 });

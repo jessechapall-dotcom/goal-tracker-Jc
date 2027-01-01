@@ -231,13 +231,39 @@
     var perm = supported ? Notification.permission : 'unsupported';
     var standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
     var rc = card([h('h2', { text: 'Reminders' }),
-      h('p', { text: 'Be aware of what works today: this app can show a local notification while it is open or recently open. Scheduled reminders while the app is closed are NOT working yet. They need a push server that has not been built.' }),
+      h('p', { text: 'While the app is open, reminders show on their own. To get them while the app is closed, turn on Closed-app reminders below (needs a one-time setup).' }),
       h('p', { class: 'muted', text: 'On iPhone, web notifications only work once the app is added to the Home Screen (iOS 16.4 or later). Open it from the Home Screen icon, then allow notifications below.' }),
       h('p', { class: 'muted', text: 'Status: notifications ' + perm + (standalone ? ', running from Home Screen.' : ', running in a normal browser tab (on iPhone, add to Home Screen first).') })]);
     rc.appendChild(h('button', { class: 'primary', style: 'margin-right:8px;margin-bottom:8px', text: 'Allow notifications', disabled: !supported, onclick: function () {
       Notification.requestPermission().then(function (p) { state.settings.remindersAsked = true; persist(); toast('Permission: ' + p); renderTab(); }); } }));
     rc.appendChild(h('button', { style: 'margin-bottom:8px', text: 'Send test notification', disabled: !supported, onclick: testNotification }));
     out.push(rc);
+
+    // Closed-app reminders (push server on Cloudflare; see push-server/worker.js)
+    var pc = card([h('h2', { text: 'Closed-app reminders' })]);
+    var ps = state.settings.push || (state.settings.push = { url: '', secret: '' });
+    if (!Push.supported()) {
+      pc.appendChild(h('p', { class: 'muted', text: 'This browser cannot receive them. On iPhone, open the app from the Home Screen icon (iOS 16.4 or newer).' }));
+    } else if (Push.enabled()) {
+      pc.appendChild(h('p', { text: 'On for this device. Reminders arrive even when the app is closed, for the next 7 days each time you open the app.' }));
+      pc.appendChild(h('p', { class: 'muted', text: 'The server holds only this device\'s push address and reminder times. Reminder wording never leaves your device.' }));
+      pc.appendChild(h('div', { class: 'row' }, [
+        h('button', { class: 'primary grow', text: 'Send test now', onclick: function () { toast('Sending...'); Push.test().then(function () { toast('Sent. It should appear in a few seconds.'); }).catch(function (e) { toast(e.message); }); } }),
+        h('button', { class: 'small', text: 'Turn off', onclick: function () { Push.disable().then(renderTab); } })]));
+    } else {
+      pc.appendChild(h('p', { class: 'muted', text: 'Needs a free Cloudflare Worker you set up once. Enter its address and your secret (make one here, then paste the same one into Cloudflare). On your second device the two values arrive by sync; just tap Turn on.' }));
+      var urlIn = h('input', { type: 'text', value: ps.url || '', placeholder: 'https://goal-push.yourname.workers.dev', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', inputmode: 'url' });
+      var secIn = h('input', { type: 'text', value: ps.secret || '', placeholder: 'Secret', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' });
+      pc.appendChild(h('label', { text: 'Worker address' })); pc.appendChild(urlIn);
+      pc.appendChild(h('label', { text: 'Secret' })); pc.appendChild(secIn);
+      pc.appendChild(h('div', { class: 'row', style: 'margin-top:8px' }, [
+        h('button', { class: 'small', text: 'Make a secret', onclick: function () { secIn.value = Push.secret(); } }),
+        h('button', { class: 'small', text: 'Copy secret', onclick: function () { if (navigator.clipboard && secIn.value) navigator.clipboard.writeText(secIn.value).then(function () { toast('Copied'); }); } })]));
+      pc.appendChild(h('button', { class: 'primary', style: 'margin-top:10px', text: 'Turn on', onclick: function () {
+        ps.url = urlIn.value.trim(); ps.secret = secIn.value.trim(); persist();
+        Push.enable().then(function () { toast('On. Tap Send test now.'); renderTab(); }).catch(function (e) { toast(e.message); }); } }));
+    }
+    out.push(pc);
 
     // Private sync: set up once per device, then it runs by itself (see js/sync.js for how devices are merged safely)
     var sy = Sync.cfg(), sc = card([h('h2', { text: 'Sync between devices' })]);
@@ -355,7 +381,7 @@
       var delay = (L.mins(r.time) - nowM) * 60000 - now.getSeconds() * 1000;
       if (r.muted || delay <= 0 || delay > 86400000) return;
       timers.push(setTimeout(function () {
-        navigator.serviceWorker.ready.then(function (reg) { return reg.showNotification(r.label, { body: r.body || 'Open the app', icon: 'icons/icon-192.png', tag: 'rem-' + r.id }); });
+        navigator.serviceWorker.ready.then(function (reg) { return reg.showNotification(r.label, { body: r.body || 'Open the app', icon: 'icons/icon-192.png', tag: 'rem-' + r.id + '-' + St.dateKey() }); });
       }, delay));
     });
   }
