@@ -6,6 +6,9 @@
  *   steps=8123            optional: steps, sleep (minutes), restinghr
  *
  * Saved to days[date].imported = { phone:{app:min}, web:{site:min}, steps, sleepMin, restingHr, at }.
+ * Automatic route: the shortcut uploads the same text to phone/<yyyy-MM-dd-HHmmss>.txt in the private repo set up
+ * under Private sync, and fetchNew() reads any newer files when the app opens. Those files are NOT encrypted.
+ * settings.phoneSeen holds the last file name handled; it lives in the app data so a Pull keeps the two in step.
  * A new import replaces only the parts it contains, and never touches anything typed in the app.
  */
 (function () {
@@ -64,6 +67,48 @@
     St.save();
   }
 
+  // ---- automatic import from the private repo ----
+  var busy = null, lastTry = 0, note = '';
+  function get(path, raw) {
+    var c = Sync.cfg();
+    return fetch('https://api.github.com/repos/' + c.repo + '/contents/' + path, { cache: 'no-store',
+      headers: { 'Authorization': 'Bearer ' + c.token, 'Accept': raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' } });
+  }
+  // Resolves to the number of files saved. Files are handled oldest first; a network failure leaves the rest for next time.
+  function fetchNew(force) {
+    var c = Sync.cfg();
+    if (!c.repo || !c.token) return Promise.resolve(0);
+    if (busy) return busy;
+    if (!force && Date.now() - lastTry < 10 * 60000) return Promise.resolve(0);
+    lastTry = Date.now();
+    var count = 0;
+    busy = get('phone').then(function (r) {
+      if (r.status === 404) { note = 'Nothing uploaded by the shortcut yet.'; return []; }
+      if (!r.ok) throw new Error('GitHub answered ' + r.status + '. Check the repo and token under Private sync.');
+      return r.json();
+    }).then(function (list) {
+      var seen = St.state.settings.phoneSeen || '';
+      var names = list.map(function (f) { return f.name; }).filter(function (n) { return /^\d{4}-\d\d-\d\d-\d{6}\.txt$/.test(n) && n > seen; }).sort();
+      if (list.length) note = '';
+      return names.reduce(function (chain, n) {
+        return chain.then(function () { return get('phone/' + n, true); }).then(function (r) {
+          if (!r.ok) throw new Error('Could not read ' + n + ' (' + r.status + ').');
+          return r.text();
+        }).then(function (text) {
+          try { save(parse(text, uploadedOn(n))); count++; note = ''; } catch (e) { note = 'Could not use ' + n + ': ' + e.message; }
+          St.state.settings.phoneSeen = n; St.save();
+        });
+      }, Promise.resolve());
+    }).catch(function (e) { note = e.message === 'Failed to fetch' || e.message === 'Load failed' ? 'Offline, so no new phone times yet.' : e.message; })
+      .then(function () { busy = null; return count; });
+    return busy;
+  }
+  // A file with no date line means the day before it was uploaded, not the day before it is read.
+  function uploadedOn(name) { return St.parseKey(name.slice(0, 10)); }
+  function auto() { fetchNew().then(function (n) { if (n && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '')) U.rerender(); }); }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) auto(); });
+  window.addEventListener('load', auto);
+
   function card() {
     var state = St.state, keys = Object.keys(state.days).filter(function (k) { var i = state.days[k].imported; return i && i.phone; }).sort();
     var c = U.card([h('h2', { text: 'Phone time' })]), last = keys[keys.length - 1];
@@ -75,7 +120,7 @@
       });
       if (keys.length > 1) c.appendChild(U.lineChart(keys.slice(-28).map(function (k) {
         return { x: St.parseKey(k).getTime(), y: +(total(state.days[k].imported.phone) / 60).toFixed(2) }; }), {}));
-    } else c.appendChild(h('p', { class: 'muted', text: 'Run your phone time shortcut, then tap Paste. It stays on this device unless you use Private sync.' }));
+    } else c.appendChild(h('p', { class: 'muted', text: 'Your iPhone shortcut can send this by itself once Private sync is set up in Settings. You can also run the shortcut and tap Paste.' }));
 
     var ta = h('textarea', { placeholder: 'Or paste the text here', 'aria-label': 'Phone time text' }), manual = h('div', { hidden: true });
     function take(text) {
@@ -87,12 +132,17 @@
     }
     manual.appendChild(ta);
     manual.appendChild(h('button', { text: 'Save this text', onclick: function () { take(ta.value); } }));
-    c.appendChild(h('button', { class: 'primary', text: 'Paste from shortcut', onclick: function () {
+    if (note) c.appendChild(h('p', { class: 'muted', text: note }));
+    var cf = Sync.cfg();
+    if (cf.repo && cf.token) c.appendChild(h('button', { class: 'primary', style: 'margin-right:8px', text: 'Check for new', onclick: function () {
+      fetchNew(true).then(function (n) { U.rerender(); U.toast(n ? 'Added ' + n + ' new upload' + (n > 1 ? 's' : '') : note || 'Nothing new.'); });
+    } }));
+    c.appendChild(h('button', { class: cf.repo && cf.token ? '' : 'primary', text: 'Paste from shortcut', onclick: function () {
       if (!navigator.clipboard || !navigator.clipboard.readText) { manual.hidden = false; return; }
       navigator.clipboard.readText().then(take, function () { manual.hidden = false; U.toast('Could not read the clipboard. Paste into the box instead.'); });
     } }));
     c.appendChild(manual);
     return c;
   }
-  window.Phone = { parse: parse, minutes: minutes, save: save, card: card };
+  window.Phone = { parse: parse, minutes: minutes, save: save, card: card, fetchNew: fetchNew };
 })();

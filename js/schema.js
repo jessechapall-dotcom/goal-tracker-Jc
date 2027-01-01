@@ -67,7 +67,7 @@
         days: {},
         weights: {},          // { 'YYYY-MM-DD': number }
         skillTests: [],       // [{ date, pullups, lsit:'ladder step text' }]
-        settings: { remindersAsked: false, theme: 'auto', accent: 'seal', startedOn: '' }
+        settings: { remindersAsked: false, theme: 'auto', accent: 'seal', startedOn: '', phoneSeen: '' }
       };
     }
   };
