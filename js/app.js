@@ -279,8 +279,14 @@
       var r = new FileReader();
       r.onload = function () {
         try {
-          if (!confirm('Import replaces everything currently in the app. Continue?')) return;
-          St.importJSON(r.result); state = St.state; applyLook(); toast('Imported'); renderTab();
+          var connected = Sync.cfg().connected;
+          var msg = connected
+            ? 'WARNING: this device is connected to sync. Importing replaces everything here, and the replacement then syncs to ALL your connected devices, including your logs. A backup of the current data is saved first. To load a plan on a new device, import BEFORE connecting. Import anyway?'
+            : 'Import replaces everything currently in the app. A backup of the current data is saved first. Continue?';
+          if (!confirm(msg)) return;
+          try { localStorage.setItem('goalTracker.v1.beforeImport', St.exportJSON()); } catch (e2) {}
+          if (connected) { try { exportFile(); } catch (e3) {} }
+          St.importJSON(r.result); state = St.state; applyLook(); toast(connected ? 'Imported. Backup file downloaded.' : 'Imported. Backup kept on this device.'); renderTab();
         } catch (e) { toast('Import failed: ' + e.message); }
       };
       r.readAsText(f); file.value = '';
